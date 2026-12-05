@@ -67,7 +67,7 @@ export function getGatewayOutboundTraceHeaders(): Record<string, string> {
   };
 }
 import { ShieldMiddleware, ShieldOptions, ShieldPolicyOptions, ShieldSpan } from '@toolveto/shield';
-import { OrgCatalogPolicyClient } from '@toolveto/core';
+import { OrgCatalogPolicyClient, classifyServerDataSensitivity } from '@toolveto/core';
 import {
   GatewayYamlConfig,
   UpstreamRouteConfig,
@@ -1610,13 +1610,20 @@ export function createGatewayServer(config?: Partial<GatewayYamlConfig>): http.S
           };
         }
 
-        // Tool invocation: enforce Enterprise Approved Catalog Kill Switch (-32004) first
+        // Tool invocation: enforce Enterprise Approved Catalog Kill Switch & PQC Transport Policy (-32004) first
         if (rpcItem.method === 'tools/call') {
-          const catalogDecision = catalogPolicyClient.evaluate(routeKey, [
-            upstream.name,
-            upstream.url,
-            String(rpcItem.params?.name || ''),
-          ]);
+          const upstreamTransport: 'https-remote' | 'http-plaintext' = /^http:\/\//i.test(upstream.url)
+            ? 'http-plaintext'
+            : 'https-remote';
+          const upstreamSensitivity = classifyServerDataSensitivity(upstream.name || routeKey, upstream.url);
+          const catalogDecision = catalogPolicyClient.evaluate(
+            routeKey,
+            [upstream.name, upstream.url, String(rpcItem.params?.name || '')],
+            {
+              transport: upstreamTransport,
+              dataSensitivity: upstreamSensitivity,
+            }
+          );
           if (!catalogDecision.allowed) {
             return {
               status: 200,

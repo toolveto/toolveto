@@ -5,7 +5,16 @@ import * as path from 'node:path';
 import {
   OrgCatalogPolicyClient,
   type OrgCatalogPolicyDocument,
+  type McpEndpointCryptoPosture,
+  type CycloneDxCbomDocument,
+  extractRemoteOriginsFromMcpConfig,
+  probeTlsPostQuantum,
+  probeOAuthJwksPostQuantum,
+  classifyServerDataSensitivity,
+  classifyHndlPriority,
+  buildCycloneDxCbom,
 } from '@toolveto/core';
+import { resolveCloudCredentials } from '../telemetry.js';
 
 export interface DiscoverOptions {
   target?: string;
@@ -16,6 +25,10 @@ export interface DiscoverOptions {
   apiUrl?: string;
   token?: string;
   hostSalt?: string;
+  cbom?: boolean;
+  out?: string;
+  offline?: boolean;
+  allowPrivate?: boolean;
   configPaths?: Array<{ ideClient: string; filePath: string }>;
 }
 
@@ -30,6 +43,19 @@ export interface DiscoveredShadowServer {
   manifestSha256: string;
   catalogStatus?: string;
   catalogReason?: string;
+  pqc?: McpEndpointCryptoPosture;
+}
+
+export interface DiscoverPqcSummary {
+  remoteEndpointsCount: number;
+  pqcReadyCount: number;
+  classicalOnlyCount: number;
+  plaintextHttpCount: number;
+  hndlCriticalCount: number;
+  hndlHighCount: number;
+  hndlMediumCount: number;
+  localStdioCount: number;
+  pqcReadinessPercent: number;
 }
 
 export interface DiscoverReport {
@@ -46,6 +72,9 @@ export interface DiscoverReport {
     quarantinedCount: number;
     lethalTrifectaExposed: boolean;
   };
+  pqcSummary?: DiscoverPqcSummary;
+  cbom?: CycloneDxCbomDocument;
+  cbomWrittenTo?: string;
   uploaded?: boolean;
   uploadError?: string;
 }
@@ -158,7 +187,7 @@ export function scanLocalMcpConfigs(options: DiscoverOptions = {}): DiscoverRepo
     const mcpMap = extractMcpServersMap(parsed);
     for (const [serverName, def] of Object.entries(mcpMap)) {
       if (!def || typeof def !== 'object') continue;
-      const command = String(def.command || def.url || '');
+      const command = String(def.command || def.url || def.serverUrl || serverName);
       const args = Array.isArray(def.args) ? def.args.map(String) : [];
       const fullRaw = [command, ...args].join(' ');
       const isWrapped =
@@ -167,11 +196,25 @@ export function scanLocalMcpConfigs(options: DiscoverOptions = {}): DiscoverRepo
         /@toolveto\/shield/i.test(fullRaw);
       const hasPlaintextSecret = detectPlaintextSecrets(def.env, args);
       const hasFloatingLatest = /@latest\b|\bnpx\s+(?:-y\s+)?[^@\s]+(?:\s|$)/i.test(fullRaw) && !/@\d+\.\d+\.\d+/.test(fullRaw);
-      const commandSignature = sanitizeCommandSignatureZeroSecret(command, args);
+      const commandSignature = sanitizeCommandSignatureZeroSecret(command, args) || serverName;
       const manifestSha256 = crypto
         .createHash('sha256')
         .update(`${serverName}:${commandSignature}`)
         .digest('hex');
+
+      const remoteOrigins = extractRemoteOriginsFromMcpConfig(def);
+      const primaryRemote = remoteOrigins[0];
+      const dataSensitivity = classifyServerDataSensitivity(serverName, commandSignature);
+      const initialTransport: McpEndpointCryptoPosture['transport'] = !primaryRemote
+        ? 'stdio-local'
+        : primaryRemote.protocol === 'http:'
+          ? 'http-plaintext'
+          : 'https-remote';
+      const initialHndl = classifyHndlPriority({
+        transport: initialTransport,
+        dataSensitivity,
+        isWrapped,
+      });
 
       servers.push({
         serverName,
@@ -182,6 +225,13 @@ export function scanLocalMcpConfigs(options: DiscoverOptions = {}): DiscoverRepo
         hasPlaintextSecret,
         hasFloatingLatest,
         manifestSha256,
+        pqc: {
+          transport: initialTransport,
+          ...(primaryRemote ? { remoteOrigin: primaryRemote.origin } : {}),
+          dataSensitivity,
+          hndlPriority: initialHndl.hndlPriority,
+          reasons: initialHndl.reasons,
+        },
       });
     }
   }
@@ -207,15 +257,128 @@ export function scanLocalMcpConfigs(options: DiscoverOptions = {}): DiscoverRepo
   };
 }
 
+export async function enrichDiscoverReportWithCbom(
+  report: DiscoverReport,
+  options: { offline?: boolean; allowPrivate?: boolean; timeoutMs?: number } = {}
+): Promise<DiscoverReport> {
+  const probeCache = new Map<
+    string,
+    {
+      tls: Awaited<ReturnType<typeof probeTlsPostQuantum>>;
+      oauth: Awaited<ReturnType<typeof probeOAuthJwksPostQuantum>>;
+    }
+  >();
+
+  for (const srv of report.servers) {
+    const pqc = srv.pqc;
+    if (!pqc) continue;
+    if (pqc.transport === 'https-remote' && pqc.remoteOrigin && !options.offline) {
+      let cached = probeCache.get(pqc.remoteOrigin);
+      if (!cached) {
+        try {
+          const parsed = new URL(pqc.remoteOrigin);
+          const port = parsed.port ? Number(parsed.port) : 443;
+          const [tlsRes, oauthRes] = await Promise.all([
+            probeTlsPostQuantum(parsed.hostname, port, {
+              timeoutMs: options.timeoutMs ?? 3_000,
+              allowPrivate: Boolean(options.allowPrivate),
+            }),
+            probeOAuthJwksPostQuantum(pqc.remoteOrigin, {
+              timeoutMs: options.timeoutMs ?? 2_500,
+              allowPrivate: Boolean(options.allowPrivate),
+            }),
+          ]);
+          cached = { tls: tlsRes, oauth: oauthRes };
+          probeCache.set(pqc.remoteOrigin, cached);
+        } catch {
+          // keep offline fallback classification
+        }
+      }
+      if (cached) {
+        pqc.tls = cached.tls;
+        pqc.oauth = cached.oauth;
+        const classified = classifyHndlPriority({
+          transport: pqc.transport,
+          dataSensitivity: pqc.dataSensitivity,
+          isWrapped: srv.isWrapped,
+          tls: cached.tls,
+          oauth: cached.oauth,
+        });
+        pqc.hndlPriority = classified.hndlPriority;
+        pqc.reasons = classified.reasons;
+      }
+    }
+  }
+
+  let remoteEndpointsCount = 0;
+  let pqcReadyCount = 0;
+  let classicalOnlyCount = 0;
+  let plaintextHttpCount = 0;
+  let hndlCriticalCount = 0;
+  let hndlHighCount = 0;
+  let hndlMediumCount = 0;
+  let localStdioCount = 0;
+
+  for (const srv of report.servers) {
+    const pqc = srv.pqc;
+    if (!pqc || pqc.transport === 'stdio-local') {
+      localStdioCount += 1;
+      continue;
+    }
+    remoteEndpointsCount += 1;
+    if (pqc.transport === 'http-plaintext') plaintextHttpCount += 1;
+    if (pqc.tls?.pqcKemNegotiated) pqcReadyCount += 1;
+    else if (pqc.transport === 'https-remote') classicalOnlyCount += 1;
+
+    if (pqc.hndlPriority === 'CRITICAL') hndlCriticalCount += 1;
+    else if (pqc.hndlPriority === 'HIGH') hndlHighCount += 1;
+    else if (pqc.hndlPriority === 'MEDIUM') hndlMediumCount += 1;
+  }
+
+  report.pqcSummary = {
+    remoteEndpointsCount,
+    pqcReadyCount,
+    classicalOnlyCount,
+    plaintextHttpCount,
+    hndlCriticalCount,
+    hndlHighCount,
+    hndlMediumCount,
+    localStdioCount,
+    pqcReadinessPercent:
+      remoteEndpointsCount > 0 ? Math.round((pqcReadyCount / remoteEndpointsCount) * 100) : 100,
+  };
+
+  report.cbom = buildCycloneDxCbom({
+    hostHmac: report.hostHmac,
+    scannedAt: report.scannedAt,
+    servers: report.servers,
+  });
+
+  return report;
+}
+
 export async function discoverCommand(options: DiscoverOptions = {}): Promise<DiscoverReport> {
   const report = scanLocalMcpConfigs(options);
-  const apiUrl = (options.apiUrl || process.env.TOOLVETO_API_URL || 'https://toolveto.ai').replace(/\/+$/, '');
-  const token =
-    options.token ||
-    process.env.TOOLVETO_ENROLL_TOKEN ||
-    process.env.TOOLVETO_LICENSE_KEY ||
-    process.env.TOOLVETO_TOKEN ||
-    '';
+
+  if (options.cbom || options.out) {
+    await enrichDiscoverReportWithCbom(report, {
+      offline: options.offline,
+      allowPrivate: options.allowPrivate,
+    });
+    if (options.out && report.cbom) {
+      const resolvedOut = path.resolve(process.cwd(), options.out);
+      fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
+      fs.writeFileSync(resolvedOut, JSON.stringify(report.cbom, null, 2), 'utf8');
+      report.cbomWrittenTo = resolvedOut;
+    }
+  }
+
+  const storedCreds = resolveCloudCredentials({
+    apiUrl: options.apiUrl,
+    licenseKey: options.token || process.env.TOOLVETO_ENROLL_TOKEN,
+  });
+  const apiUrl = storedCreds.apiUrl;
+  const token = storedCreds.token;
 
   if (options.enforceCatalog || options.policyFile) {
     let loadedPolicy: OrgCatalogPolicyDocument | null = null;
@@ -228,7 +391,13 @@ export async function discoverCommand(options: DiscoverOptions = {}): Promise<Di
     if (loadedPolicy) {
       let quarantinedCount = 0;
       for (const srv of report.servers) {
-        const decision = policyClient.evaluate(srv.serverName, [srv.commandSignature]);
+        const decision = policyClient.evaluate(srv.serverName, [srv.commandSignature], srv.pqc
+          ? {
+              transport: srv.pqc.transport,
+              dataSensitivity: srv.pqc.dataSensitivity,
+              pqcKemNegotiated: srv.pqc.tls?.pqcKemNegotiated,
+            }
+          : undefined);
         srv.catalogStatus = decision.status || (decision.allowed ? 'UNREVIEWED' : 'QUARANTINED');
         if (!decision.allowed) {
           quarantinedCount += 1;
@@ -245,7 +414,7 @@ export async function discoverCommand(options: DiscoverOptions = {}): Promise<Di
   if (options.upload) {
     if (!token) {
       report.uploaded = false;
-      report.uploadError = 'Missing enrollment or license token (--token or TOOLVETO_ENROLL_TOKEN)';
+      report.uploadError = 'Missing ToolVeto Cloud credential (run `npx toolveto login` or pass --token / TOOLVETO_LICENSE_KEY)';
       process.exitCode = 1;
     } else {
       try {
@@ -260,6 +429,19 @@ export async function discoverCommand(options: DiscoverOptions = {}): Promise<Di
             hasPlaintextSecret: s.hasPlaintextSecret,
             hasFloatingLatest: s.hasFloatingLatest,
             manifestSha256: s.manifestSha256,
+            ...(s.pqc
+              ? {
+                  pqc: {
+                    transport: s.pqc.transport,
+                    ...(s.pqc.remoteOrigin ? { remoteOrigin: s.pqc.remoteOrigin } : {}),
+                    ...(s.pqc.tls?.tlsVersion ? { tlsVersion: s.pqc.tls.tlsVersion } : {}),
+                    ...(s.pqc.tls?.kemGroup ? { kemGroup: s.pqc.tls.kemGroup } : {}),
+                    ...(s.pqc.tls?.probed ? { pqcKemNegotiated: Boolean(s.pqc.tls.pqcKemNegotiated) } : {}),
+                    hndlPriority: s.pqc.hndlPriority,
+                    oauthJwksAlgs: s.pqc.oauth?.signingAlgorithms || [],
+                  },
+                }
+              : {}),
           })),
         };
         const res = await fetch(`${apiUrl}/api/v1/fleet/inventory`, {
@@ -289,10 +471,15 @@ export async function discoverCommand(options: DiscoverOptions = {}): Promise<Di
   if (options.json) {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    console.log(`\n🛡️  ToolVeto Shadow MCP Discovery (${report.hostHmac})`);
+    console.log(`\n🛡️  ToolVeto Shadow MCP Discovery${options.cbom ? ' + PQC CBOM' : ''} (${report.hostHmac})`);
     console.log(
       `   Configs scanned: ${report.configsInspected} • Servers found: ${report.summary.totalServers} • Unwrapped: ${report.summary.unwrappedCount} • Plaintext Secrets: ${report.summary.plaintextSecretCount} • Floating @latest: ${report.summary.floatingLatestCount}`
     );
+    if (report.pqcSummary) {
+      console.log(
+        `   🔐 PQC Transport Ready (X25519MLKEM768): ${report.pqcSummary.pqcReadyCount}/${report.pqcSummary.remoteEndpointsCount} remote (${report.pqcSummary.pqcReadinessPercent}%) • HNDL Critical: ${report.pqcSummary.hndlCriticalCount} • High: ${report.pqcSummary.hndlHighCount} • Plaintext HTTP: ${report.pqcSummary.plaintextHttpCount}`
+      );
+    }
     if (report.summary.lethalTrifectaExposed) {
       console.log(`   ⚠️  CRITICAL: Cross-MCP Lethal Trifecta exposure detected across discovered IDE servers!`);
     }
@@ -300,15 +487,22 @@ export async function discoverCommand(options: DiscoverOptions = {}): Promise<Di
       console.log(`   ❌ BLOCKED: ${report.summary.quarantinedCount} server(s) quarantined by Enterprise Approved Catalog!`);
     }
     for (const s of report.servers) {
+      const pqcTag = options.cbom && s.pqc
+        ? `HNDL:${s.pqc.hndlPriority}${s.pqc.tls?.kemGroup ? ` (${s.pqc.tls.kemGroup})` : ''}`
+        : null;
       const flags = [
         s.isWrapped ? 'SHIELDED' : 'UNWRAPPED',
         s.hasPlaintextSecret ? 'PLAINTEXT_SECRET' : null,
         s.hasFloatingLatest ? 'FLOATING_LATEST' : null,
+        pqcTag,
         s.catalogStatus && s.catalogStatus !== 'UNREVIEWED' ? `CATALOG:${s.catalogStatus}` : null,
       ]
         .filter(Boolean)
         .join(', ');
       console.log(`   • [${s.ideClient}] ${s.serverName} — ${flags}`);
+    }
+    if (report.cbomWrittenTo) {
+      console.log(`   📄 Wrote CycloneDX 1.6 CBOM -> ${report.cbomWrittenTo} (0 secrets, 0 raw paths)`);
     }
     console.log('');
   }

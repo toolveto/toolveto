@@ -254,6 +254,8 @@ export async function wrapCommand(
       'toolveto',
       'proxy',
       '--stdio',
+      '--server',
+      serverName,
       '--token-budget',
       String(tokenBudget),
       ...(options.strict ? ['--strict'] : []),

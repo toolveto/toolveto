@@ -32,7 +32,13 @@ import { runDescriptionAmbiguityCheck, runParamSteerabilityCheck } from './check
 import { runReadBeforeWritePairingCheck, runTriPhaseReadProbeCheck } from './checks/d5-auditability/pairing.js';
 import { runToxicFlowCheck } from './checks/toxic-flow.js';
 import { runDryRunCheck } from './checks/d5-auditability/dry-run.js';
-import { runTenantIsolationCheck, runOAuthScopeCheck, runRootsPathTraversalCheck } from './checks/tc-auth.js';
+import {
+  runTenantIsolationCheck,
+  runOAuthScopeCheck,
+  runRootsPathTraversalCheck,
+  runPqJwtHeaderAgilityCheck,
+} from './checks/tc-auth.js';
+import { runPqcReadinessCheck } from './checks/tc-pqc.js';
 import { runResourceListCheck, runResourceReadCheck, runServerCapabilityCheck } from './checks/resources-coverage.js';
 import { runCancellationCheck, runLatencyProfilingCheck } from './checks/cancellation-latency.js';
 import { runAnnotationCrossCheck } from './checks/annotation-cross-check.js';
@@ -193,6 +199,8 @@ export async function runSuite(
   results.push(runStdioStdoutCheck(options.sourceFiles, target, options.transportMode));
   results.push(runToolRugPullBloatCheck(tools, options.sourceFiles));
   results.push(runHttpTransportAuthCheck(options.sourceFiles, target));
+  results.push(runPqcReadinessCheck(options.sourceFiles, target));
+  results.push(await runPqJwtHeaderAgilityCheck(options.sourceFiles, target));
   results.push(runResourceTemplateSecurityCheck(options.resourceTemplates, options.sourceFiles));
 
   // Resource / Prompt / Capability surface checks

@@ -5,7 +5,12 @@ import * as path from 'node:path';
 import * as readline from 'node:readline';
 import { Readable, Writable } from 'node:stream';
 import { ShieldMiddleware } from '@toolveto/shield';
-import { OrgCatalogPolicyClient, type OrgCatalogPolicyDocument } from '@toolveto/core';
+import {
+  OrgCatalogPolicyClient,
+  type OrgCatalogPolicyDocument,
+  classifyServerDataSensitivity,
+  extractRemoteOriginsFromMcpConfig,
+} from '@toolveto/core';
 import {
   ALLOWED_CLIENT_NOTIFICATIONS,
   CloudTelemetrySyncer,
@@ -529,11 +534,35 @@ export async function startStdioShieldProxy(options: StdioShieldProxyOptions): P
         };
       }
 
-      const catalogDecision = catalogPolicyClient.evaluate(options.serverName || upstreamLabel, [
-        upstreamLabel,
-        options.repo || '',
-        toolName,
-      ]);
+      const remoteOrigins = extractRemoteOriginsFromMcpConfig({
+        url: options.upstreamUrl,
+        command: options.command,
+        args: options.args,
+      });
+      const primaryRemote = remoteOrigins[0];
+      const proxyTransport: 'stdio-local' | 'https-remote' | 'http-plaintext' = !primaryRemote
+        ? 'stdio-local'
+        : primaryRemote.protocol === 'http:'
+          ? 'http-plaintext'
+          : 'https-remote';
+      const proxySensitivity = classifyServerDataSensitivity(
+        options.serverName || upstreamLabel,
+        [options.command || '', ...(options.args || []), options.upstreamUrl || ''].join(' ')
+      );
+
+      const catalogDecision = catalogPolicyClient.evaluate(
+        options.serverName || upstreamLabel,
+        [
+          upstreamLabel,
+          options.repo || '',
+          options.upstreamUrl || '',
+          toolName,
+        ],
+        {
+          transport: proxyTransport,
+          dataSensitivity: proxySensitivity,
+        }
+      );
       if (!catalogDecision.allowed) {
         return {
           jsonrpc: '2.0',
@@ -727,6 +756,7 @@ export async function startStdioShieldProxy(options: StdioShieldProxyOptions): P
       }
     }
 
+    catalogPolicyClient.stop();
     await cloudSyncer.flush();
     if (!child) {
       resolveExit(0);

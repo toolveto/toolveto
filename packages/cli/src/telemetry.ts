@@ -508,10 +508,11 @@ export function evaluateOfflineLicenseLifecycle(
     };
   } catch {
     return {
-      runtimeAllowed: true,
+      runtimeAllowed: false,
       attestationValid: false,
-      clusterBindingMatch: true,
-      state: 'UNCONFIGURED',
+      clusterBindingMatch: false,
+      state: 'UNVERIFIED_OFFLINE',
+      warningBanner: 'Malformed or corrupted enterprise license token; offline verification failed closed.',
     };
   }
 }

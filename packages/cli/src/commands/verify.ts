@@ -6,6 +6,7 @@ import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { verifyMlDsa65DetachedJws } from '@toolveto/core';
 import { readStoredCloudConfig } from '../telemetry.js';
 
 export interface VerifyCommandOptions {
@@ -189,7 +190,17 @@ async function pinnedJsonRequest(
           return;
         }
         const chunks: Buffer[] = [];
-        res.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+        let totalBytes = 0;
+        const MAX_JWKS_BYTES = 524_288;
+        res.on('data', (c) => {
+          const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+          totalBytes += buf.length;
+          if (totalBytes > MAX_JWKS_BYTES) {
+            req.destroy(new Error('[ToolVeto Security] JWKS/API response exceeded 512 KiB safety cap.'));
+            return;
+          }
+          chunks.push(buf);
+        });
         res.on('end', () => {
           const textVal = Buffer.concat(chunks).toString('utf8');
           resolve({
@@ -382,6 +393,101 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
         return;
       }
       isValidSignature = candidateKeys.some((k) => verifyWithKey(k));
+    } else if (header.alg === 'ML-DSA-65') {
+      const candidatePubKeys: Uint8Array[] = [];
+      const rawKeySource = options.publicKey || process.env.TOOLVETO_MLDSA65_PUBLIC_KEY || process.env.TOOLVETO_PUBLIC_KEY;
+      if (rawKeySource) {
+        try {
+          const content =
+            fs.existsSync(rawKeySource) && fs.statSync(rawKeySource).isFile()
+              ? fs.readFileSync(rawKeySource, 'utf8').trim()
+              : rawKeySource.trim();
+          if (content.startsWith('{')) {
+            const parsed = JSON.parse(content);
+            const extractPub = (obj: any): string | null =>
+              typeof obj?.pub === 'string'
+                ? obj.pub
+                : typeof obj?.publicKeyB64Url === 'string'
+                  ? obj.publicKeyB64Url
+                  : null;
+            if (Array.isArray(parsed.keys)) {
+              for (const k of parsed.keys) {
+                if (k && k.alg === 'ML-DSA-65' && (!header.kid || !k.kid || k.kid === header.kid)) {
+                  const p = extractPub(k);
+                  if (p) candidatePubKeys.push(new Uint8Array(Buffer.from(p, 'base64url')));
+                }
+              }
+            } else {
+              const p = extractPub(parsed.jwk || parsed);
+              if (p) candidatePubKeys.push(new Uint8Array(Buffer.from(p, 'base64url')));
+            }
+          } else {
+            candidatePubKeys.push(new Uint8Array(Buffer.from(content, 'base64url')));
+          }
+        } catch {
+          // ignore malformed local key
+        }
+      }
+      if (candidatePubKeys.length === 0 && !options.publicKey) {
+        const localMlDsaKeyPath = path.join(os.homedir(), '.toolveto', 'keys', 'mldsa65_keypair.json');
+        if (fs.existsSync(localMlDsaKeyPath)) {
+          try {
+            const parsedLocal = JSON.parse(fs.readFileSync(localMlDsaKeyPath, 'utf8'));
+            const localPub = parsedLocal?.jwk?.pub || parsedLocal?.publicKeyB64Url;
+            if (typeof localPub === 'string') {
+              const b = new Uint8Array(Buffer.from(localPub, 'base64url'));
+              if (b.length === 1952) candidatePubKeys.push(b);
+            }
+          } catch {
+            // ignore malformed local key file
+          }
+        }
+      }
+      if (candidatePubKeys.length === 0 && !options.publicKey) {
+        // SSRF-hardened JWKS discovery for ML-DSA-65 AKP key (reuses isAllowedJwksBaseUrl + pinnedJsonRequest)
+        try {
+          const stored = readStoredCloudConfig();
+          const apiBase = (options.apiUrl || process.env.TOOLVETO_API_URL || stored?.apiUrl || 'https://toolveto.ai').replace(/\/+$/, '');
+          if (isAllowedJwksBaseUrl(apiBase)) {
+            const parsedBase = new URL(apiBase);
+            const cleanHost = parsedBase.hostname.toLowerCase().replace(/^\[|\]$/g, '').split('%')[0].replace(/\.+$/, '');
+            const isLoopback = cleanHost === 'localhost' || cleanHost === '127.0.0.1' || cleanHost === '::1';
+            let pinned: { address: string; family: number } | null = null;
+            let allowed = true;
+            if (!isLoopback && net.isIP(cleanHost) === 0) {
+              const records = await dns.promises.lookup(cleanHost, { all: true }).catch(() => []);
+              if (!records.length || records.some((r) => !isAllowedJwksIp(r.address))) {
+                allowed = false;
+              } else {
+                pinned = { address: records[0].address, family: records[0].family };
+              }
+            }
+            if (allowed) {
+              for (const jwksUrl of [`${apiBase}/.well-known/jwks.json`, `${apiBase}/api/v1/jwks`]) {
+                const res = await pinnedJsonRequest(new URL(jwksUrl), 'GET', pinned, {}, undefined, 4000).catch(() => null);
+                if (!res || !res.ok) continue;
+                const jwks = (await res.json()) as { keys?: Array<Record<string, any>> };
+                for (const k of jwks.keys || []) {
+                  if (k && k.alg === 'ML-DSA-65' && typeof k.pub === 'string' && (!header.kid || !k.kid || k.kid === header.kid)) {
+                    candidatePubKeys.push(new Uint8Array(Buffer.from(k.pub, 'base64url')));
+                  }
+                }
+                if (candidatePubKeys.length > 0) break;
+              }
+            }
+          }
+        } catch {
+          // offline or unreachable
+        }
+      }
+      if (candidatePubKeys.length === 0) {
+        console.error(
+          '\n❌ Error: ML-DSA-65 token requires a matching --public-key (AKP JWK or base64url raw key), TOOLVETO_MLDSA65_PUBLIC_KEY, or --api-url <cloud-url>.'
+        );
+        process.exitCode = 1;
+        return;
+      }
+      isValidSignature = candidatePubKeys.some((pk) => verifyMlDsa65DetachedJws(rawToken, pk).valid);
     } else if (header.alg === 'HS256') {
       const resolvedSecret = options.secret || process.env.TOOLVETO_SIGNING_SECRET;
       if (!resolvedSecret || resolvedSecret.length < 32) {
@@ -398,7 +504,7 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
       const expBuf = Buffer.from(expectedSig);
       isValidSignature = sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
     } else {
-      console.error(`\n❌ Error: Unsupported JWS algorithm '${header.alg}'. Only 'ES256' and 'HS256' are supported.`);
+      console.error(`\n❌ Error: Unsupported JWS algorithm '${header.alg}'. Only 'ES256', 'ML-DSA-65', and 'HS256' are supported.`);
       process.exitCode = 1;
       return;
     }
@@ -416,6 +522,13 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
           ? Math.floor(payload.iat / 1000)
           : payload.iat
         : nowSec;
+    const nbfSec =
+      typeof payload.nbf === 'number' && Number.isFinite(payload.nbf)
+        ? payload.nbf > 1e11
+          ? Math.floor(payload.nbf / 1000)
+          : payload.nbf
+        : undefined;
+    const isNotYetValid = nbfSec !== undefined && nbfSec > nowSec + 60;
     const missingExp = expSec === undefined && !options.allowNoExp;
     const isExpired = expSec !== undefined && nowSec > expSec;
     const wrapperMismatchReason =
@@ -427,12 +540,14 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
     console.log(`         TOOLVETO RFC 7515 ATTESTATION VERIFICATION`);
     console.log(`================================================================================`);
 
-    if (isValidSignature && !isExpired && !missingExp && !wrapperMismatchReason) {
+    if (isValidSignature && !isExpired && !isNotYetValid && !missingExp && !wrapperMismatchReason) {
       console.log(`\n✅ STATUS: CRYPTOGRAPHICALLY VALID & COMPLIANT`);
     } else if (!isValidSignature) {
       console.log(`\n❌ STATUS: SIGNATURE MISMATCH (UNAUTHORIZED / TAMPERED)`);
     } else if (wrapperMismatchReason) {
       console.log(`\n❌ STATUS: CERTIFICATE WRAPPER TAMPERED (${wrapperMismatchReason})`);
+    } else if (isNotYetValid) {
+      console.log(`\n⚠️ STATUS: TOKEN NOT YET VALID (nbf in future)`);
     } else if (missingExp) {
       console.log(`\n❌ STATUS: MISSING EXPIRATION CLAIM (pass --allow-no-exp to override)`);
     } else {
@@ -465,7 +580,7 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
 
     console.log(`================================================================================\n`);
 
-    if (!isValidSignature || isExpired || missingExp || wrapperMismatchReason) {
+    if (!isValidSignature || isExpired || isNotYetValid || missingExp || wrapperMismatchReason) {
       process.exitCode = 1;
     }
   } catch (err: any) {
