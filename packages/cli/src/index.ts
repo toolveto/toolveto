@@ -106,13 +106,17 @@ export function createProgram(): Command {
 
   program
     .command('discover')
-    .description('Zero-secret MDM/laptop sweep for Shadow MCP servers across Cursor, Claude Desktop, VS Code, Windsurf, and Claude Code')
+    .description('Zero-secret MDM/laptop sweep for Shadow MCP servers + optional CycloneDX 1.6 Post-Quantum CBOM')
     .argument('[target]', 'Optional project workspace directory to include alongside global IDE configs', '.')
     .option('--json', 'Output machine-readable JSON for Jamf Pro / Kandji / Microsoft Intune / CrowdStrike')
-    .option('--upload', 'Push zero-secret inventory to ToolVeto Cloud (POST /api/v1/fleet/inventory)')
+    .option('--cbom', 'Emit CycloneDX 1.6 Post-Quantum Cryptographic Bill of Materials (TLS 1.3 X25519MLKEM768 + OAuth JWKS + HNDL priority)')
+    .option('-o, --out <path>', 'Write CycloneDX 1.6 CBOM JSON to a file (implies --cbom)')
+    .option('--offline', 'Skip active remote TLS/OAuth handshake probes during --cbom (static extraction only)')
+    .option('--allow-private', 'Allow active --cbom TLS probing of private/internal corporate MCP hosts')
+    .option('--upload', 'Push zero-secret inventory (and PQC CBOM posture) to ToolVeto Cloud (POST /api/v1/fleet/inventory)')
     .option('--enforce-catalog', 'Verify discovered servers against the organization Approved Catalog and exit non-zero on quarantined servers')
     .option('--policy-file <path>', 'Local signed org catalog policy JSON file for offline enforcement')
-    .option('--token <token>', 'Org enrollment token (tv_enroll_...) or license key')
+    .option('--token <token>', 'ToolVeto Cloud license key (or authenticate once via `toolveto login`)')
     .option('--api-url <url>', 'ToolVeto Cloud API base URL')
     .action(async (target, options) => {
       await discoverCommand({ ...options, target });

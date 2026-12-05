@@ -6,6 +6,8 @@ export * from './transports/http.js';
 export * from './transports/fault-proxy.js';
 export * from './checks/toxic-flow.js';
 export * from './catalog-policy.js';
+export * from './pqc-probe.js';
+export * from './checks/tc-pqc.js';
 export * from './checks/d1-idempotency/sequential-replay.js';
 export * from './checks/d1-idempotency/concurrent-burst.js';
 export * from './checks/d1-idempotency/idempotency-key.js';
@@ -57,6 +59,7 @@ import { runDescriptionAmbiguityCheck, runParamSteerabilityCheck } from './check
 import { runReadBeforeWritePairingCheck } from './checks/d5-auditability/pairing.js';
 import { runDryRunCheck } from './checks/d5-auditability/dry-run.js';
 import { runOAuthScopeCheck } from './checks/tc-auth.js';
+import { runPqcReadinessCheck } from './checks/tc-pqc.js';
 import { runToolPoisoningCheck, runToolShadowingCheck } from './checks/tool-poisoning.js';
 import { runToxicFlowCheck } from './checks/toxic-flow.js';
 import {
@@ -119,6 +122,7 @@ export function runSuiteOnTools(
   results.push(runStdioStdoutCheck(staticContext?.sourceFiles, target, staticContext?.transportMode));
   results.push(runToolRugPullBloatCheck(tools, staticContext?.sourceFiles));
   results.push(runHttpTransportAuthCheck(staticContext?.sourceFiles, target));
+  results.push(runPqcReadinessCheck(staticContext?.sourceFiles, target));
   results.push(runResourceTemplateSecurityCheck(staticContext?.resourceTemplates, staticContext?.sourceFiles));
 
   const calcDimensionScore = (dim: Dimension): number => {

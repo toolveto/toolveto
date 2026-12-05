@@ -546,9 +546,10 @@ export async function checkCommand(
       };
 
       try {
-        await fetch(`${apiUrl}/api/v1/audits`, {
+        const auditRes = await fetch(`${apiUrl}/api/v1/audits`, {
           method: 'POST',
           headers: authHeaders,
+          signal: AbortSignal.timeout(10_000),
           body: JSON.stringify({
             repo: resolvedRepo,
             serverName: resolvedRepo,
@@ -563,21 +564,30 @@ export async function checkCommand(
             summary,
           }),
         });
-      } catch {
-        // Silently continue if audit endpoint is unreachable
+        if (!auditRes.ok && !options.json && options.format !== 'json' && options.format !== 'sarif') {
+          console.error(`⚠️  Cloud audit upload failed (HTTP ${auditRes.status}) to ${apiUrl}/api/v1/audits — verify your ToolVeto license key via \`npx toolveto login\`.`);
+        }
+      } catch (err: any) {
+        if (!options.json && options.format !== 'json' && options.format !== 'sarif') {
+          console.error(`⚠️  Cloud audit upload unreachable (${err?.message || 'network error'}).`);
+        }
       }
 
       try {
-        await fetch(`${apiUrl}/api/v1/drift/check`, {
+        const driftRes = await fetch(`${apiUrl}/api/v1/drift/check`, {
           method: 'POST',
           headers: authHeaders,
+          signal: AbortSignal.timeout(10_000),
           body: JSON.stringify({
             repo: resolvedRepo,
             tools,
           }),
         });
+        if (!driftRes.ok && !options.json && options.format !== 'json' && options.format !== 'sarif') {
+          console.error(`⚠️  Cloud drift check returned HTTP ${driftRes.status}.`);
+        }
       } catch {
-        // Silently continue if drift endpoint is unreachable
+        // Non-fatal if drift endpoint is unreachable
       }
     }
 

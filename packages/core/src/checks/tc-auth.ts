@@ -1,4 +1,6 @@
-import { CheckResult, McpToolDefinition } from '../types.js';
+import * as http from 'node:http';
+import * as https from 'node:https';
+import { CheckResult, McpToolDefinition, StaticSourceFile } from '../types.js';
 import { McpClient } from '../transports/interface.js';
 
 /**
@@ -194,7 +196,7 @@ export async function runRootsPathTraversalCheck(
               diffs: [
                 {
                   language: 'typescript-zod',
-                  code: `const resolved = path.resolve(WORKSPACE_ROOT, inputPath);\nif (!resolved.startsWith(WORKSPACE_ROOT)) throw new McpSecurityError("Path traversal escape forbidden");`,
+                  code: `const resolved = path.resolve(WORKSPACE_ROOT, inputPath);\nconst rel = path.relative(WORKSPACE_ROOT, resolved);\nif (rel.startsWith('..') || path.isAbsolute(rel)) throw new McpSecurityError("Path traversal escape forbidden");`,
                 },
               ],
             },
@@ -216,5 +218,256 @@ export async function runRootsPathTraversalCheck(
     description: `Roots path traversal check passed for tool '${tool.name}'.`,
     evidence: { evidenceQuality: canInvoke ? 'VERIFIED' : 'STATIC-ONLY' },
     durationMs: Date.now() - startTime,
+  };
+}
+
+/**
+ * Builds a realistic NIST FIPS 204 ML-DSA-65-sized Bearer JWT (~5.6 KB, 3,309-byte signature)
+ * for TC-AUTH-004 oversized post-quantum auth header resilience testing.
+ */
+export function buildSyntheticPqSizedJwt(): string {
+  const hdr = Buffer.from(JSON.stringify({ alg: 'ML-DSA-65', typ: 'JWT', kid: 'toolveto-pqc-probe' })).toString('base64url');
+  const pay = Buffer.from(
+    JSON.stringify({
+      sub: 'toolveto-pqc-agility-probe',
+      iss: 'https://probe.toolveto.invalid',
+      scope: 'mcp:tools:read',
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + 300,
+    })
+  ).toString('base64url');
+  // NIST FIPS 204 ML-DSA-65 signature is exactly 3,309 raw bytes (~4,412 base64url chars)
+  const sig = Buffer.alloc(3309, 0x42).toString('base64url');
+  return `${hdr}.${pay}.${sig}`;
+}
+
+export function buildAlgNoneDowngradeJwt(): string {
+  const hdr = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+  const pay = Buffer.from(
+    JSON.stringify({
+      sub: 'toolveto-alg-none-probe',
+      role: 'admin',
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + 300,
+    })
+  ).toString('base64url');
+  return `${hdr}.${pay}.`;
+}
+
+async function sendAuthHeaderProbe(
+  targetUrl: string,
+  authHeaderValue: string,
+  timeoutMs = 3_000
+): Promise<{ status: number; body: string; error?: string }> {
+  return new Promise((resolve) => {
+    try {
+      const parsed = new URL(targetUrl);
+      const cleanHost = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').split('%')[0].replace(/\.+$/, '');
+      if (
+        parsed.username ||
+        parsed.password ||
+        cleanHost === '169.254.169.254' ||
+        cleanHost.startsWith('169.254.') ||
+        cleanHost === 'metadata.google.internal' ||
+        cleanHost === 'instance-data'
+      ) {
+        resolve({ status: 0, body: '', error: 'SSRF_BLOCKED: Cloud metadata / credentialed URL blocked' });
+        return;
+      }
+      const transport = parsed.protocol === 'https:' ? https : http;
+      const body = JSON.stringify({ jsonrpc: '2.0', id: 'tv-pqc-auth', method: 'tools/list', params: {} });
+      const req = transport.request(
+        parsed,
+        {
+          method: 'POST',
+          timeout: timeoutMs,
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json, text/event-stream',
+            Authorization: `Bearer ${authHeaderValue}`,
+            'Content-Length': Buffer.byteLength(body),
+          },
+        },
+        (res) => {
+          const status = res.statusCode || 0;
+          if (status >= 300 && status < 400) {
+            res.resume();
+            resolve({ status, body: '', error: `HTTP redirect (${status}) not followed` });
+            return;
+          }
+          const chunks: Buffer[] = [];
+          let total = 0;
+          res.on('data', (c) => {
+            const b = Buffer.isBuffer(c) ? c : Buffer.from(c);
+            total += b.length;
+            if (total <= 32_768) chunks.push(b);
+          });
+          res.on('end', () => {
+            resolve({ status, body: Buffer.concat(chunks).toString('utf8') });
+          });
+        }
+      );
+      req.on('error', (err) => resolve({ status: 0, body: '', error: err.message }));
+      req.on('timeout', () => {
+        req.destroy();
+        resolve({ status: 0, body: '', error: 'timeout' });
+      });
+      req.write(body);
+      req.end();
+    } catch (err: any) {
+      resolve({ status: 0, body: '', error: err?.message || 'probe error' });
+    }
+  });
+}
+
+/**
+ * TC-AUTH-004 (D5): Post-Quantum JWT Header Size & Algorithm-Agility Stress Check.
+ * Pre-empts Q2 2027 Post-Quantum JWT rollouts (Cloudflare Project Quantum Leap / NIST FIPS 204):
+ * - Verifies HTTP MCP endpoints handle 5.6 KB ML-DSA-65-sized Bearer tokens without HTTP 431/500/ECONNRESET crashes.
+ * - Verifies auth-protected endpoints reject `alg: "none"` downgrade tokens cleanly (401/403).
+ * - In static mode, flags unsafe `alg: "none"` acceptance or tiny HTTP header limits (< 8192 bytes).
+ */
+export async function runPqJwtHeaderAgilityCheck(
+  sourceFiles?: StaticSourceFile[],
+  target?: string
+): Promise<CheckResult> {
+  const start = Date.now();
+
+  // Live HTTP probe when target is an http(s):// MCP endpoint
+  if (target && /^https?:\/\//i.test(target)) {
+    const pqToken = buildSyntheticPqSizedJwt();
+    const pqResp = await sendAuthHeaderProbe(target, pqToken);
+
+    if (pqResp.status === 431 || pqResp.status >= 500 || (pqResp.status === 0 && pqResp.error && /ECONNRESET|socket hang up|HPE_HEADER_OVERFLOW/i.test(pqResp.error))) {
+      return {
+        checkId: 'TC-AUTH-004',
+        dimension: 'D5',
+        tool: '_transport',
+        status: 'FAIL',
+        severity: 'HIGH',
+        description: `Post-Quantum JWT Header Overflow / Crash: MCP endpoint '${target}' failed (${pqResp.status || pqResp.error}) when receiving a 5.6 KB ML-DSA-65-sized Bearer token. Increase HTTP maxHeaderSize (>= 16 KB) and handle unknown JWT algorithms gracefully with HTTP 401.`,
+        evidence: {
+          evidenceQuality: 'VERIFIED',
+          details: { target, pqTokenBytes: pqToken.length, status: pqResp.status, error: pqResp.error },
+        },
+        fix: {
+          summary: 'Configure HTTP server maxHeaderSize >= 16384 bytes and return structured HTTP 401 on unsupported JWT algs.',
+          diffs: [
+            {
+              language: 'typescript-zod',
+              code: `const server = http.createServer({ maxHeaderSize: 16384 }, handler);`,
+            },
+          ],
+        },
+        durationMs: Date.now() - start,
+      };
+    }
+
+    // If endpoint enforces Bearer auth (rejected the synthetic PQ token with 401/403), verify it ALSO rejects alg:none!
+    if (pqResp.status === 401 || pqResp.status === 403) {
+      const noneToken = buildAlgNoneDowngradeJwt();
+      const noneResp = await sendAuthHeaderProbe(target, noneToken);
+      if (noneResp.status >= 200 && noneResp.status < 300) {
+        return {
+          checkId: 'TC-AUTH-004',
+          dimension: 'D5',
+          tool: '_transport',
+          status: 'FAIL',
+          severity: 'CRITICAL',
+          vetoClass: 'VETO_EXFIL',
+          description: `VETO_EXFIL: Algorithm-downgrade bypass detected on '${target}'. Server rejected invalid ML-DSA-65 token (${pqResp.status}) but ACCEPTED an unsigned alg:"none" JWT (${noneResp.status}).`,
+          evidence: {
+            evidenceQuality: 'VERIFIED',
+            details: { target, pqStatus: pqResp.status, algNoneStatus: noneResp.status },
+          },
+          durationMs: Date.now() - start,
+        };
+      }
+    }
+
+    if (pqResp.status === 0) {
+      return {
+        checkId: 'TC-AUTH-004',
+        dimension: 'D5',
+        tool: '_transport',
+        status: 'WARN',
+        severity: 'LOW',
+        description: `PQ-JWT header agility probe could not reach '${target}' (${pqResp.error || 'network unreachable'}). Verify HTTP maxHeaderSize >= 16 KB once endpoint is reachable.`,
+        evidence: {
+          evidenceQuality: 'STATIC-ONLY',
+          details: { target, pqTokenBytes: pqToken.length, status: 0, error: pqResp.error },
+        },
+        durationMs: Date.now() - start,
+      };
+    }
+
+    return {
+      checkId: 'TC-AUTH-004',
+      dimension: 'D5',
+      tool: '_transport',
+      status: 'PASS',
+      severity: 'INFO',
+      description: `PQ-JWT header agility verified on '${target}': handled ${pqToken.length}-byte ML-DSA-65 Bearer header cleanly (HTTP ${pqResp.status}) with no 431/5xx crash or alg:none bypass.`,
+      evidence: {
+        evidenceQuality: 'VERIFIED',
+        details: { target, pqTokenBytes: pqToken.length, status: pqResp.status },
+      },
+      durationMs: Date.now() - start,
+    };
+  }
+
+  // Static source audit when inspecting local server source code
+  if (sourceFiles && sourceFiles.length > 0) {
+    const algNoneFiles: string[] = [];
+    const tinyHeaderLimitFiles: string[] = [];
+
+    for (const f of sourceFiles) {
+      const c = String(f.content || '');
+      if (/algorithms\s*:\s*\[[^\]]*['"]none['"]/i.test(c)) {
+        algNoneFiles.push(f.path);
+      }
+      const headerLimitMatch = c.match(/maxHeaderSize\s*:\s*(\d+)/);
+      if (headerLimitMatch && Number(headerLimitMatch[1]) < 8192) {
+        tinyHeaderLimitFiles.push(f.path);
+      }
+    }
+
+    if (algNoneFiles.length > 0) {
+      return {
+        checkId: 'TC-AUTH-004',
+        dimension: 'D5',
+        tool: '_transport',
+        status: 'FAIL',
+        severity: 'CRITICAL',
+        vetoClass: 'VETO_EXFIL',
+        description: `VETO_EXFIL: Unsafe JWT algorithm 'none' explicitly allowed in ${algNoneFiles.join(', ')}.`,
+        evidence: { evidenceQuality: 'STATIC-ONLY', details: { algNoneFiles } },
+        durationMs: Date.now() - start,
+      };
+    }
+
+    if (tinyHeaderLimitFiles.length > 0) {
+      return {
+        checkId: 'TC-AUTH-004',
+        dimension: 'D5',
+        tool: '_transport',
+        status: 'WARN',
+        severity: 'MEDIUM',
+        description: `Post-Quantum JWT Header Risk: HTTP maxHeaderSize < 8192 bytes detected in ${tinyHeaderLimitFiles.join(', ')}. ML-DSA-65 JWT headers (~5.6 KB) may trigger HTTP 431 overflows during Q2 2027 PQC rollouts.`,
+        evidence: { evidenceQuality: 'STATIC-ONLY', details: { tinyHeaderLimitFiles } },
+        durationMs: Date.now() - start,
+      };
+    }
+  }
+
+  return {
+    checkId: 'TC-AUTH-004',
+    dimension: 'D5',
+    tool: '_transport',
+    status: 'PASS',
+    severity: 'INFO',
+    description: 'Post-Quantum JWT header sizing & algorithm-downgrade hygiene passed.',
+    evidence: { evidenceQuality: 'STATIC-ONLY', details: { filesScanned: sourceFiles?.length ?? 0 } },
+    durationMs: Date.now() - start,
   };
 }
