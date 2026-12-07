@@ -174,7 +174,11 @@ function tryLoadVerifiedPrecomputedSummary(
     );
   }
 
+  const actualResultsDigest =
+    'sha256:' + crypto.createHash('sha256').update(canonicalizeJson(parsed.results)).digest('hex');
+
   let verified = false;
+  let verifiedManifestHash: string | undefined;
   if (typeof parsed.jws === 'string') {
     const parts = parsed.jws.trim().split('.');
     if (parts.length === 3) {
@@ -185,12 +189,46 @@ function tryLoadVerifiedPrecomputedSummary(
       if (sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf)) {
         const jwsHeader = JSON.parse(Buffer.from(hB64, 'base64url').toString('utf-8'));
         const jwsPayload = JSON.parse(Buffer.from(pB64, 'base64url').toString('utf-8'));
+        const nowSec = Math.floor(Date.now() / 1000);
+        const expValid =
+          typeof jwsPayload?.exp === 'number' &&
+          Number.isFinite(jwsPayload.exp) &&
+          nowSec <= jwsPayload.exp;
+        const manifestMatches =
+          typeof jwsPayload?.manifestHash === 'string' &&
+          jwsPayload.manifestHash.startsWith('sha256:') &&
+          (parsed.manifestHash === undefined ||
+            (typeof parsed.manifestHash === 'string' &&
+              parsed.manifestHash.length === jwsPayload.manifestHash.length &&
+              crypto.timingSafeEqual(
+                Buffer.from(parsed.manifestHash, 'utf-8'),
+                Buffer.from(jwsPayload.manifestHash, 'utf-8')
+              )));
+        const resultsDigestMatches =
+          typeof jwsPayload?.resultsDigest === 'string' &&
+          jwsPayload.resultsDigest.length === actualResultsDigest.length &&
+          crypto.timingSafeEqual(
+            Buffer.from(jwsPayload.resultsDigest, 'utf-8'),
+            Buffer.from(actualResultsDigest, 'utf-8')
+          );
+        const phiMatches = Number(jwsPayload?.phi ?? 1.0) === Number(parsed.phi ?? 1.0);
+        const vetoMatches =
+          Boolean(jwsPayload?.fatalVetoTriggered) === Boolean(parsed.fatalVetoTriggered);
+        const countMatches =
+          typeof jwsPayload?.resultsCount === 'number' && jwsPayload.resultsCount === parsed.results.length;
         if (
           jwsHeader?.alg === 'HS256' &&
+          expValid &&
           jwsPayload?.score === parsed.score &&
-          String(jwsPayload?.tier) === String(parsed.tier)
+          String(jwsPayload?.tier) === String(parsed.tier) &&
+          phiMatches &&
+          vetoMatches &&
+          countMatches &&
+          manifestMatches &&
+          resultsDigestMatches
         ) {
           verified = true;
+          verifiedManifestHash = jwsPayload.manifestHash;
         }
       }
     }
@@ -199,6 +237,8 @@ function tryLoadVerifiedPrecomputedSummary(
       score: parsed.score,
       tier: parsed.tier,
       phi: parsed.phi ?? 1.0,
+      fatalVetoTriggered: Boolean(parsed.fatalVetoTriggered),
+      manifestHash: typeof parsed.manifestHash === 'string' ? parsed.manifestHash : actualResultsDigest,
       results: parsed.results,
     });
     const expectedHmac = crypto.createHmac('sha256', signingSecret).update(canonicalSummary).digest('hex');
@@ -206,19 +246,20 @@ function tryLoadVerifiedPrecomputedSummary(
     const expectedBuf = Buffer.from(expectedHmac, 'utf-8');
     if (providedBuf.length === expectedBuf.length && crypto.timingSafeEqual(providedBuf, expectedBuf)) {
       verified = true;
+      verifiedManifestHash =
+        typeof parsed.manifestHash === 'string' && parsed.manifestHash.startsWith('sha256:')
+          ? parsed.manifestHash
+          : actualResultsDigest;
     }
   }
 
   if (!verified) {
     throw new Error(
-      'Refusing to sign unauthenticated precomputed SuiteSummary JSON: missing or invalid HMAC/JWS signature.'
+      'Refusing to sign unauthenticated or tampered precomputed SuiteSummary JSON: cryptographic integrity or exp check failed.'
     );
   }
 
-  const manifestHash =
-    typeof parsed.manifestHash === 'string' && parsed.manifestHash.startsWith('sha256:')
-      ? parsed.manifestHash
-      : 'sha256:' + crypto.createHash('sha256').update(canonicalizeJson(parsed.results)).digest('hex');
+  const manifestHash = verifiedManifestHash || actualResultsDigest;
 
   return { summary: parsed as SuiteSummary, manifestHash };
 }
@@ -335,6 +376,8 @@ export async function evidenceCommand(
 
     const validityDays = parseEvidencePeriodDays(options.period);
     const nowSec = Math.floor(Date.now() / 1000);
+    const resultsDigest =
+      'sha256:' + crypto.createHash('sha256').update(canonicalizeJson(summary.results)).digest('hex');
     const attestationPayload: Record<string, unknown> = {
       iss: 'toolveto-evidence-engine',
       sub: targetPath.startsWith('http') ? targetPath : path.basename(resolvedTarget) || 'mcp-server',
@@ -343,9 +386,11 @@ export async function evidenceCommand(
       exp: nowSec + validityDays * 86400,
       ...(commitSha ? { commit: commitSha } : {}),
       manifestHash,
+      resultsDigest,
       score: summary.score,
       tier: summary.tier,
       phi: summary.phi ?? 1.0,
+      fatalVetoTriggered: Boolean(summary.fatalVetoTriggered),
       demo: isEphemeralDemoSignature,
       resultsCount: summary.results.length,
       ...(isEphemeralDemoSignature ? { mode: 'DEMO_PREVIEW_EPHEMERAL_KEY' } : {}),

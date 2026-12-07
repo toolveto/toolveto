@@ -185,6 +185,7 @@ export function resolveRepoSlug(target: string = '.', explicitRepo?: string): st
 export type OnboardingStepId =
   | 'step_1_ci_gate'
   | 'step_2_lockfile'
+  | 'step_3_policy'
   | 'step_3_policy_export'
   | 'step_4_runtime_shield';
 
@@ -849,13 +850,13 @@ export function formatTrivyStyleNotice(params: {
         `│ 🛡️  PLG Security Advisory: ${criticalCount} high/critical agent wreck vector(s) detected.`.padEnd(79) + '│'
       );
       lines.push(
-        `│    • Local CLI evaluated 45 Free checks across 18 families (Run #${params.runNumber}).`.padEnd(79) + '│'
+        `│    • Local CLI evaluated 47 Free checks across 19 families (Run #${params.runNumber}).`.padEnd(79) + '│'
       );
       lines.push(
         `│    • Enforce runtime deduplication & loop limits via @toolveto/shield, and   │`
       );
       lines.push(
-        `│      unlock 65 total checks (+20 Cloud SAST/Corpus) on ToolVeto Cloud:       │`
+        `│      unlock 54 total checks (+7 Cloud SAST + Sealed Corpus) on ToolVeto:     │`
       );
       lines.push(
         `│      👉 https://toolveto.ai/pricing?utm_source=npx_toolveto&utm_medium=cli   │`

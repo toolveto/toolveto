@@ -40,6 +40,7 @@
       "types": "./dist/src/index.d.ts",
       "default": "./dist/src/index.js"
     },
+    "./dist/bin/toolveto.js": "./dist/bin/toolveto.js",
     "./package.json": "./package.json"
   },
   "files": [

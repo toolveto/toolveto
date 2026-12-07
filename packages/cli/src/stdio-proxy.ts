@@ -10,6 +10,7 @@ import {
   type OrgCatalogPolicyDocument,
   classifyServerDataSensitivity,
   extractRemoteOriginsFromMcpConfig,
+  probeTlsPostQuantum,
 } from '@toolveto/core';
 import {
   ALLOWED_CLIENT_NOTIFICATIONS,
@@ -32,6 +33,9 @@ export interface StdioShieldProxyOptions {
   lockfilePath?: string;
   catalogPolicy?: OrgCatalogPolicyDocument;
   catalogPolicyFile?: string;
+  pqcKemNegotiatedOverride?: boolean;
+  allowPrivatePqcProbe?: boolean;
+  probeTlsPqc?: (host: string, port: number) => Promise<{ probed: boolean; pqcKemNegotiated: boolean }>;
   apiUrl?: string;
   licenseKey?: string;
   customerId?: string;
@@ -230,6 +234,35 @@ export async function startStdioShieldProxy(options: StdioShieldProxyOptions): P
     policyFile: options.catalogPolicyFile,
   });
   catalogPolicyClient.startPolling();
+
+  const pqcProbeCache = new Map<string, { value: boolean; expiresAt: number }>();
+  const resolvePqcKemNegotiated = async (remote: { host: string; port: number }): Promise<boolean> => {
+    if (typeof options.pqcKemNegotiatedOverride === 'boolean') {
+      return options.pqcKemNegotiatedOverride;
+    }
+    const host = remote.host;
+    const port = remote.port || 443;
+    const cacheKey = `${host.toLowerCase()}:${port}`;
+    const now = Date.now();
+    const cached = pqcProbeCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.value;
+    }
+    try {
+      const probed = options.probeTlsPqc
+        ? await options.probeTlsPqc(host, port)
+        : await probeTlsPostQuantum(host, port, {
+            timeoutMs: 2_500,
+            allowPrivate: Boolean(options.allowPrivatePqcProbe),
+          });
+      const ok = Boolean(probed.probed && probed.pqcKemNegotiated);
+      pqcProbeCache.set(cacheKey, { value: ok, expiresAt: now + 300_000 });
+      return ok;
+    } catch {
+      pqcProbeCache.set(cacheKey, { value: false, expiresAt: now + 30_000 });
+      return false;
+    }
+  };
 
   const lockfileHashes = resolveDefaultLockfile(options.lockfilePath);
   const middleware = new ShieldMiddleware({
@@ -550,6 +583,16 @@ export async function startStdioShieldProxy(options: StdioShieldProxyOptions): P
         [options.command || '', ...(options.args || []), options.upstreamUrl || ''].join(' ')
       );
 
+      let pqcKemNegotiated: boolean | undefined;
+      if (
+        proxyTransport === 'https-remote' &&
+        proxySensitivity === 'SENSITIVE' &&
+        primaryRemote &&
+        catalogPolicyClient.getPolicy()?.pqcPolicy?.requirePqcTransportForSensitive
+      ) {
+        pqcKemNegotiated = await resolvePqcKemNegotiated(primaryRemote);
+      }
+
       const catalogDecision = catalogPolicyClient.evaluate(
         options.serverName || upstreamLabel,
         [
@@ -561,6 +604,7 @@ export async function startStdioShieldProxy(options: StdioShieldProxyOptions): P
         {
           transport: proxyTransport,
           dataSensitivity: proxySensitivity,
+          ...(pqcKemNegotiated !== undefined ? { pqcKemNegotiated } : {}),
         }
       );
       if (!catalogDecision.allowed) {

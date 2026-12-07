@@ -487,7 +487,11 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
         process.exitCode = 1;
         return;
       }
-      isValidSignature = candidatePubKeys.some((pk) => verifyMlDsa65DetachedJws(rawToken, pk).valid);
+      // Verify cryptographic signature here; exp/nbf/--allow-no-exp are enforced uniformly below
+      // so expired or missing-exp tokens report accurate status instead of SIGNATURE MISMATCH.
+      isValidSignature = candidatePubKeys.some(
+        (pk) => verifyMlDsa65DetachedJws(rawToken, pk, { allowNoExp: true, ignoreExpiry: true }).valid
+      );
     } else if (header.alg === 'HS256') {
       const resolvedSecret = options.secret || process.env.TOOLVETO_SIGNING_SECRET;
       if (!resolvedSecret || resolvedSecret.length < 32) {

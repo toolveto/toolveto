@@ -37,7 +37,7 @@ export function createProgram(): Command {
 
   program
     .command('check')
-    .description('Run 41 deterministic MCP checks (+4 doctor = 45 Free checks across 18 invariant families; <90s, $0, zero LLM)')
+    .description('Run 43 deterministic MCP checks (+4 doctor = 47 Free checks across 19 invariant families; <90s, $0, zero LLM)')
     .argument('<target>', 'Path to local MCP server directory, binary, or Streamable HTTP URL')
     .option('--with-llm', 'Enable Stage 4 LLM E_heal self-heal judge (requires API key)')
     .option('--allow-destructive', 'Authorize live stateful replay and concurrent burst mutations (D1)')
@@ -50,7 +50,9 @@ export function createProgram(): Command {
     .option('--fail-on-severity <severity>', 'Fail with exit code 1 if any failed check meets or exceeds severity (LOW, MEDIUM, HIGH, CRITICAL)')
     .option('--fail-on-veto', 'Exit non-zero when fatal safety vetoes are triggered (default behavior)')
     .option('--no-fail-on-veto', 'Do not exit non-zero solely due to fatal safety vetoes')
+    .option('-o, --output <path>', 'Write formatted JSON/SARIF/PR report directly to file path (keeps stdout/stderr cleanly separated)')
     .option('--upload', 'Explicitly upload scorecard & drift telemetry to ToolVeto Cloud')
+    .option('--no-upload', 'Disable ToolVeto Cloud scorecard & drift upload even if credentials or TOOLVETO_AUTO_UPLOAD are set')
     .option('--repo <slug>', 'Explicit owner/repo slug for Cloud scorecard & badge attribution')
     .option('--api-url <url>', 'ToolVeto Cloud API base URL')
     .option('--demo', 'Allow synthetic mock tools when target has zero tools (demo mode)')

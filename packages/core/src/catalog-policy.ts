@@ -224,6 +224,32 @@ export function evaluateOrgCatalogAccess(
 
 const MAX_CATALOG_RESPONSE_BYTES = 1_048_576; // 1 MiB response cap
 
+function canonicalizeCatalogJson(val: unknown): string {
+  if (val === null || typeof val !== 'object') {
+    return JSON.stringify(val);
+  }
+  if (Array.isArray(val)) {
+    return `[${val.map((item) => (item === undefined ? 'null' : canonicalizeCatalogJson(item))).join(',')}]`;
+  }
+  const obj = val as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalizeCatalogJson(obj[k])}`).join(',')}}`;
+}
+
+function decodeJwsHeaderKid(token?: string): string | undefined {
+  if (!token) return undefined;
+  const parts = String(token).trim().split('.');
+  if (parts.length !== 3 || !parts[0]) return undefined;
+  try {
+    const hdr = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as Record<string, unknown>;
+    return typeof hdr?.kid === 'string' && hdr.kid.trim() ? hdr.kid.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function verifyEs256CatalogJws(
   token: string,
   pubKey: crypto.KeyObject
@@ -241,7 +267,10 @@ function verifyEs256CatalogJws(
     if (!ok) return { valid: false };
     const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as Record<string, unknown>;
     const nowSec = Math.floor(Date.now() / 1000);
-    if (typeof payload.exp === 'number' && nowSec > payload.exp) return { valid: false };
+    // Require valid finite numeric exp on all catalog policy signatures (fail closed on non-expiring bundles)
+    if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || nowSec > payload.exp) {
+      return { valid: false };
+    }
     if (typeof payload.nbf === 'number' && payload.nbf > nowSec + 60) return { valid: false };
     return { valid: true, payload };
   } catch {
@@ -249,15 +278,145 @@ function verifyEs256CatalogJws(
   }
 }
 
+/**
+ * Computes full 256-bit (64 hex chars) RFC 8785 canonical SHA-256 digest committing
+ * to schemaVersion, tenantId, generatedAt, graceWindowHours, pqcPolicy, and entries.
+ */
+export function computeCatalogPolicyDigest(
+  policy: Pick<
+    OrgCatalogPolicyDocument,
+    'schemaVersion' | 'tenantId' | 'generatedAt' | 'graceWindowHours' | 'pqcPolicy' | 'entries'
+  >
+): string {
+  return crypto
+    .createHash('sha256')
+    .update(
+      canonicalizeCatalogJson({
+        schemaVersion: policy.schemaVersion || 'toolveto-org-catalog/v1',
+        tenantId: policy.tenantId ?? null,
+        generatedAt: policy.generatedAt,
+        graceWindowHours: policy.graceWindowHours,
+        pqcPolicy: policy.pqcPolicy ?? null,
+        entries: policy.entries,
+      })
+    )
+    .digest('hex');
+}
+
+function timingSafeHexEqual(a: unknown, b: string): boolean {
+  if (typeof a !== 'string' || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+}
+
+export function verifySignedCatalogPolicyBundle(params: {
+  policy: OrgCatalogPolicyDocument;
+  signatureJws?: string;
+  pqcSignatureJws?: string;
+  es256Key: crypto.KeyObject | null;
+  mlDsa65Pub: Uint8Array | null;
+  es256KeysByKid?: ReadonlyMap<string, crypto.KeyObject>;
+  mlDsa65KeysByKid?: ReadonlyMap<string, Uint8Array>;
+  requirePqc?: boolean;
+}): { valid: boolean; error?: string; unknownKid?: string } {
+  const { policy, signatureJws, pqcSignatureJws, es256Key, mlDsa65Pub, es256KeysByKid, mlDsa65KeysByKid, requirePqc } =
+    params;
+  if (!signatureJws && !pqcSignatureJws) {
+    return { valid: false, error: 'Missing policy bundle signatures (signatureJws / pqcSignatureJws)' };
+  }
+  const expectedDigest = computeCatalogPolicyDigest(policy);
+
+  const matchesDigest = (payload?: Record<string, unknown>): boolean => {
+    if (!payload) return false;
+    if (policy.tenantId && typeof payload.tenantId === 'string' && payload.tenantId !== policy.tenantId) {
+      return false;
+    }
+    return timingSafeHexEqual(payload.policyDigest, expectedDigest);
+  };
+
+  let es256Ok = false;
+  if (signatureJws) {
+    const kid = decodeJwsHeaderKid(signatureJws);
+    let resolvedEs256Key = es256Key;
+    if (es256KeysByKid && es256KeysByKid.size > 0) {
+      if (kid) {
+        resolvedEs256Key = es256KeysByKid.get(kid) ?? null;
+        if (!resolvedEs256Key) {
+          return {
+            valid: false,
+            error: `Unknown ES256 JWKS kid '${kid}'`,
+            unknownKid: kid,
+          };
+        }
+      } else if (!resolvedEs256Key && es256KeysByKid.size === 1) {
+        resolvedEs256Key = Array.from(es256KeysByKid.values())[0] ?? null;
+      }
+    }
+    if (!resolvedEs256Key) {
+      return { valid: false, error: 'ES256 public key is required to verify signatureJws' };
+    }
+    const res = verifyEs256CatalogJws(signatureJws, resolvedEs256Key);
+    if (!res.valid || !matchesDigest(res.payload)) {
+      return { valid: false, error: 'ES256 policy signature or policyDigest commitment mismatch' };
+    }
+    es256Ok = true;
+  }
+
+  let pqcOk = false;
+  if (pqcSignatureJws) {
+    const pqcKid = decodeJwsHeaderKid(pqcSignatureJws);
+    let resolvedPqcKey = mlDsa65Pub;
+    if (mlDsa65KeysByKid && mlDsa65KeysByKid.size > 0) {
+      if (pqcKid) {
+        resolvedPqcKey = mlDsa65KeysByKid.get(pqcKid) ?? null;
+        if (!resolvedPqcKey) {
+          return {
+            valid: false,
+            error: `Unknown ML-DSA-65 JWKS kid '${pqcKid}'`,
+            unknownKid: pqcKid,
+          };
+        }
+      } else if (!resolvedPqcKey && mlDsa65KeysByKid.size === 1) {
+        resolvedPqcKey = Array.from(mlDsa65KeysByKid.values())[0] ?? null;
+      }
+    }
+    if (resolvedPqcKey) {
+      // Strictly enforce numeric exp claim (allowNoExp: false) on ML-DSA-65 catalog commitments
+      const pqcRes = verifyMlDsa65DetachedJws(pqcSignatureJws, resolvedPqcKey, { allowNoExp: false });
+      if (!pqcRes.valid || !matchesDigest(pqcRes.payload)) {
+        return {
+          valid: false,
+          error: pqcRes.error || 'ML-DSA-65 post-quantum policy signature or policyDigest commitment mismatch',
+        };
+      }
+      pqcOk = true;
+    } else if (requirePqc) {
+      return { valid: false, error: 'ML-DSA-65 public key is required to verify pqcSignatureJws' };
+    }
+  } else if (requirePqc) {
+    return { valid: false, error: 'Missing required ML-DSA-65 pqcSignatureJws' };
+  }
+
+  if (!es256Ok && !pqcOk) {
+    return { valid: false, error: 'No verifiable signature succeeded on catalog policy bundle' };
+  }
+  return { valid: true };
+}
+
 export class OrgCatalogPolicyClient {
   private policy: OrgCatalogPolicyDocument | null = null;
   private etag: string | null = null;
   private lastSyncedAt = 0;
+  private lastSyncError: string | null = null;
   private readonly pollIntervalMs: number;
   private readonly apiUrl?: string;
   private readonly licenseKey?: string;
+  private readonly allowPrivateControlPlane: boolean;
   private cachedEs256Key: crypto.KeyObject | null = null;
   private cachedMlDsa65Pub: Uint8Array | null = null;
+  private cachedEs256KeysByKid = new Map<string, crypto.KeyObject>();
+  private cachedMlDsa65KeysByKid = new Map<string, Uint8Array>();
+  private lastJwksFetchedAt = 0;
+  private readonly jwksRefreshCooldownMs = 15_000;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: {
@@ -268,10 +427,16 @@ export class OrgCatalogPolicyClient {
     pollIntervalMs?: number;
     es256PublicKeyPem?: string;
     mlDsa65PublicKeyB64Url?: string;
+    allowPrivateControlPlane?: boolean;
+    allowUnsignedPolicyFile?: boolean;
+    requireSignedPolicyFile?: boolean;
   } = {}) {
     this.apiUrl = options.apiUrl?.replace(/\/+$/, '');
     this.licenseKey = options.licenseKey;
     this.pollIntervalMs = Math.max(5_000, options.pollIntervalMs ?? 60_000);
+    this.allowPrivateControlPlane = Boolean(
+      options.allowPrivateControlPlane ?? process.env.TOOLVETO_ALLOW_PRIVATE_CLOUD_URL === 'true'
+    );
     if (options.es256PublicKeyPem) {
       try {
         this.cachedEs256Key = crypto.createPublicKey(options.es256PublicKeyPem);
@@ -289,9 +454,47 @@ export class OrgCatalogPolicyClient {
       this.lastSyncedAt = Date.now();
     } else if (options.policyFile && fs.existsSync(options.policyFile)) {
       const parsed = JSON.parse(fs.readFileSync(options.policyFile, 'utf8'));
-      this.policy = parsed.policy || parsed;
+      const candidatePolicy: OrgCatalogPolicyDocument = parsed.policy || parsed;
+      const sigJws = typeof parsed.signatureJws === 'string' ? parsed.signatureJws : undefined;
+      const pqcJws =
+        typeof parsed.pqcSignatureJws === 'string'
+          ? parsed.pqcSignatureJws
+          : typeof candidatePolicy.pqcSignatureJws === 'string'
+            ? candidatePolicy.pqcSignatureJws
+            : undefined;
+      const hasEmbeddedSignatures = Boolean(sigJws || pqcJws);
+      const hasPinnedKeys = Boolean(this.cachedEs256Key || this.cachedMlDsa65Pub);
+      const allowUnsigned = Boolean(
+        options.allowUnsignedPolicyFile ?? process.env.TOOLVETO_ALLOW_UNSIGNED_POLICY_FILE === 'true'
+      );
+      const mustVerify =
+        hasEmbeddedSignatures ||
+        hasPinnedKeys ||
+        Boolean(options.requireSignedPolicyFile) ||
+        (process.env.NODE_ENV === 'production' && !allowUnsigned);
+
+      if (mustVerify) {
+        const verification = verifySignedCatalogPolicyBundle({
+          policy: candidatePolicy,
+          signatureJws: sigJws,
+          pqcSignatureJws: pqcJws,
+          es256Key: this.cachedEs256Key,
+          mlDsa65Pub: this.cachedMlDsa65Pub,
+          requirePqc: Boolean(this.cachedMlDsa65Pub && pqcJws),
+        });
+        if (!verification.valid) {
+          throw new Error(
+            `[ToolVeto OrgCatalog] Policy file signature verification failed (${options.policyFile}): ${verification.error}`
+          );
+        }
+      }
+      this.policy = candidatePolicy;
       this.lastSyncedAt = Date.now();
     }
+  }
+
+  public getLastSyncError(): string | null {
+    return this.lastSyncError;
   }
 
   public getPolicy(): OrgCatalogPolicyDocument | null {
@@ -307,13 +510,22 @@ export class OrgCatalogPolicyClient {
     if (!this.apiUrl || !this.licenseKey) return this.policy;
     try {
       const parsedApi = new URL(`${this.apiUrl}/api/v1/catalog/policy`);
-      if (parsedApi.username || parsedApi.password || parsedApi.protocol !== 'https:') return this.policy;
+      if (parsedApi.username || parsedApi.password || parsedApi.protocol !== 'https:') {
+        this.lastSyncError = `Catalog sync requires credential-free https:// control plane URL (got '${parsedApi.protocol}')`;
+        return this.policy;
+      }
       const cleanHost = parsedApi.hostname.toLowerCase().replace(/^\[|\]$/g, '').split('%')[0].replace(/\.+$/, '');
-      if (isBlockedCatalogIpOrHost(cleanHost)) return this.policy;
+      if (!this.allowPrivateControlPlane && isBlockedCatalogIpOrHost(cleanHost)) {
+        this.lastSyncError = `SSRF guard blocked private/internal control plane host '${cleanHost}' (set TOOLVETO_ALLOW_PRIVATE_CLOUD_URL=true for private VPC control planes)`;
+        return this.policy;
+      }
       let pinnedAddr: { address: string; family: number } | null = null;
       if (net.isIP(cleanHost) === 0) {
         const addrs = await dns.promises.lookup(cleanHost, { all: true });
-        if (!addrs.length || addrs.some((a) => isBlockedCatalogIpOrHost(a.address))) return this.policy;
+        if (!addrs.length || (!this.allowPrivateControlPlane && addrs.some((a) => isBlockedCatalogIpOrHost(a.address)))) {
+          this.lastSyncError = `SSRF DNS guard blocked private IP resolution for '${cleanHost}' (set TOOLVETO_ALLOW_PRIVATE_CLOUD_URL=true for private VPC control planes)`;
+          return this.policy;
+        }
         pinnedAddr = { address: addrs[0].address, family: addrs[0].family };
       }
       const headers: Record<string, string> = {
@@ -400,11 +612,15 @@ export class OrgCatalogPolicyClient {
             this.policy = data.policy;
             this.etag = resData.etag || data.etag || this.etag;
             this.lastSyncedAt = Date.now();
+            this.lastSyncError = null;
+          } else {
+            this.lastSyncError = 'Catalog policy cryptographic signature verification failed';
           }
         }
       }
-    } catch {
+    } catch (err: any) {
       // Offline grace window (72h): retain last verified catalog policy
+      this.lastSyncError = err?.message || 'Catalog policy sync unreachable';
     }
     return this.policy;
   }
@@ -412,9 +628,19 @@ export class OrgCatalogPolicyClient {
   private async ensureJwksLoaded(
     origin: string,
     cleanHost: string,
-    pinnedAddr: { address: string; family: number } | null
+    pinnedAddr: { address: string; family: number } | null,
+    forceRefresh = false
   ): Promise<void> {
-    if (this.cachedEs256Key) return;
+    const hasAnyKey =
+      Boolean(this.cachedEs256Key) ||
+      Boolean(this.cachedMlDsa65Pub) ||
+      this.cachedEs256KeysByKid.size > 0 ||
+      this.cachedMlDsa65KeysByKid.size > 0;
+    if (hasAnyKey && !forceRefresh) return;
+    if (forceRefresh && Date.now() - this.lastJwksFetchedAt < this.jwksRefreshCooldownMs) {
+      return;
+    }
+    this.lastJwksFetchedAt = Date.now();
     const jwksUrl = new URL(`${origin}/.well-known/jwks.json`);
     const body = await new Promise<string>((resolve, reject) => {
       const req = https.request(
@@ -462,14 +688,38 @@ export class OrgCatalogPolicyClient {
     });
     const jwks = JSON.parse(body) as { keys?: Array<Record<string, any>> };
     if (Array.isArray(jwks.keys)) {
-      const ec = jwks.keys.find((k) => k?.kty === 'EC' && k?.alg === 'ES256');
-      if (ec) {
-        this.cachedEs256Key = crypto.createPublicKey({ key: ec as any, format: 'jwk' });
+      const nextEs256 = new Map<string, crypto.KeyObject>();
+      const nextMlDsa = new Map<string, Uint8Array>();
+      for (const k of jwks.keys) {
+        if (k?.kty === 'EC' && k?.alg === 'ES256') {
+          try {
+            const keyObj = crypto.createPublicKey({ key: k as any, format: 'jwk' });
+            const kid = typeof k.kid === 'string' && k.kid.trim() ? k.kid.trim() : `ec-${nextEs256.size}`;
+            nextEs256.set(kid, keyObj);
+            if (!this.cachedEs256Key) this.cachedEs256Key = keyObj;
+          } catch {
+            // Skip malformed JWK entry
+          }
+        } else if (k?.kty === 'AKP' && k?.alg === 'ML-DSA-65' && typeof k?.pub === 'string') {
+          try {
+            const pubBytes = Uint8Array.from(Buffer.from(k.pub, 'base64url'));
+            if (pubBytes.length === 1952) {
+              const kid = typeof k.kid === 'string' && k.kid.trim() ? k.kid.trim() : `pqc-${nextMlDsa.size}`;
+              nextMlDsa.set(kid, pubBytes);
+              if (!this.cachedMlDsa65Pub) this.cachedMlDsa65Pub = pubBytes;
+            }
+          } catch {
+            // Skip malformed AKP entry
+          }
+        }
       }
-      const akp = jwks.keys.find((k) => k?.kty === 'AKP' && k?.alg === 'ML-DSA-65' && typeof k?.pub === 'string');
-      if (akp) {
-        const pubBytes = Uint8Array.from(Buffer.from(akp.pub, 'base64url'));
-        if (pubBytes.length === 1952) this.cachedMlDsa65Pub = pubBytes;
+      if (nextEs256.size > 0) {
+        this.cachedEs256KeysByKid = nextEs256;
+        this.cachedEs256Key = Array.from(nextEs256.values())[0] ?? this.cachedEs256Key;
+      }
+      if (nextMlDsa.size > 0) {
+        this.cachedMlDsa65KeysByKid = nextMlDsa;
+        this.cachedMlDsa65Pub = Array.from(nextMlDsa.values())[0] ?? this.cachedMlDsa65Pub;
       }
     }
   }
@@ -486,46 +736,37 @@ export class OrgCatalogPolicyClient {
       return false;
     }
     try {
-      await this.ensureJwksLoaded(origin, cleanHost, pinnedAddr);
+      await this.ensureJwksLoaded(origin, cleanHost, pinnedAddr, false);
     } catch {
       return false;
     }
 
-    const expectedDigestWithPqc = crypto
-      .createHash('sha256')
-      .update(JSON.stringify({ tenantId: policy.tenantId, pqcPolicy: policy.pqcPolicy, entries: policy.entries }))
-      .digest('hex')
-      .slice(0, 24);
-    const expectedDigestLegacy = crypto
-      .createHash('sha256')
-      .update(JSON.stringify({ tenantId: policy.tenantId, entries: policy.entries }))
-      .digest('hex')
-      .slice(0, 24);
-
-    let es256Ok = false;
-    if (signatureJws && this.cachedEs256Key) {
-      const res = verifyEs256CatalogJws(signatureJws, this.cachedEs256Key);
-      if (
-        res.valid &&
-        res.payload &&
-        (res.payload.policyDigest === expectedDigestWithPqc || res.payload.policyDigest === expectedDigestLegacy)
-      ) {
-        es256Ok = true;
-      }
-    }
-    if (!es256Ok) return false;
-
-    if (pqcSignatureJws && this.cachedMlDsa65Pub) {
-      const pqcRes = verifyMlDsa65DetachedJws(pqcSignatureJws, this.cachedMlDsa65Pub);
-      if (
-        !pqcRes.valid ||
-        !pqcRes.payload ||
-        (pqcRes.payload.policyDigest !== expectedDigestWithPqc && pqcRes.payload.policyDigest !== expectedDigestLegacy)
-      ) {
+    let verification = verifySignedCatalogPolicyBundle({
+      policy,
+      signatureJws,
+      pqcSignatureJws,
+      es256Key: this.cachedEs256Key,
+      mlDsa65Pub: this.cachedMlDsa65Pub,
+      es256KeysByKid: this.cachedEs256KeysByKid,
+      mlDsa65KeysByKid: this.cachedMlDsa65KeysByKid,
+    });
+    if (!verification.valid && verification.unknownKid) {
+      try {
+        await this.ensureJwksLoaded(origin, cleanHost, pinnedAddr, true);
+        verification = verifySignedCatalogPolicyBundle({
+          policy,
+          signatureJws,
+          pqcSignatureJws,
+          es256Key: this.cachedEs256Key,
+          mlDsa65Pub: this.cachedMlDsa65Pub,
+          es256KeysByKid: this.cachedEs256KeysByKid,
+          mlDsa65KeysByKid: this.cachedMlDsa65KeysByKid,
+        });
+      } catch {
         return false;
       }
     }
-    return true;
+    return verification.valid;
   }
 
   public startPolling(): void {

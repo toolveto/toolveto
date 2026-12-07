@@ -89,7 +89,10 @@ export function computeHostHmac(salt?: string): string {
     console.warn('[ToolVeto Discover] TOOLVETO_HOST_SALT is unset; falling back to default pseudonymization salt.');
   }
   const effectiveSalt = configuredSalt || 'toolveto-mdm-pseudonym-v1';
-  const rawIdentity = `${os.hostname()}:${os.userInfo().username}:${os.platform()}`;
+  const hostPart = os.hostname();
+  const userPart = os.userInfo().username;
+  const platPart = os.platform();
+  const rawIdentity = `${hostPart.length}:${hostPart}\0${userPart.length}:${userPart}\0${platPart.length}:${platPart}`;
   const digest = crypto.createHmac('sha256', effectiveSalt).update(rawIdentity, 'utf8').digest('hex').slice(0, 24);
   return `HOST_${digest}`;
 }
@@ -199,7 +202,7 @@ export function scanLocalMcpConfigs(options: DiscoverOptions = {}): DiscoverRepo
       const commandSignature = sanitizeCommandSignatureZeroSecret(command, args) || serverName;
       const manifestSha256 = crypto
         .createHash('sha256')
-        .update(`${serverName}:${commandSignature}`)
+        .update(`${serverName.length}:${serverName}\0${commandSignature.length}:${commandSignature}`)
         .digest('hex');
 
       const remoteOrigins = extractRemoteOriginsFromMcpConfig(def);
