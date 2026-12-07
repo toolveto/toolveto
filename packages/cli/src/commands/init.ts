@@ -46,7 +46,9 @@ jobs:
           TOOLVETO_LICENSE_KEY: \${{ secrets.TOOLVETO_LICENSE_KEY }}
           TOOLVETO_TOKEN: \${{ secrets.TOOLVETO_LICENSE_KEY }}
         run: |
-          npx --yes toolveto@${CLI_VERSION} check . --ephemeral-mock --threshold 80 --repo "\${{ github.repository }}"
+          UPLOAD_FLAG=""
+          if [ -n "\${TOOLVETO_LICENSE_KEY:-}" ]; then UPLOAD_FLAG="--upload"; fi
+          npx --yes toolveto@${CLI_VERSION} check . --ephemeral-mock --threshold 80 \$UPLOAD_FLAG --repo "\${{ github.repository }}"
           if [ -f "toolveto.lock.json" ]; then
             npx --yes toolveto@${CLI_VERSION} lock . --verify --repo "\${{ github.repository }}"
           fi

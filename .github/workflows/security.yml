@@ -61,7 +61,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     container:
-      image: semgrep/semgrep
+      image: semgrep/semgrep:1.102.0
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -147,15 +147,38 @@ jobs:
           done
           exit 1
 
-      - name: Run OWASP ZAP Baseline on Gateway
+      - name: Run OWASP ZAP Baseline on Gateway (/health + /mcp)
         run: |
           set -euo pipefail
           mkdir -p zap-wrk
           chmod 755 zap-wrk
           docker run --rm --network host \
             -v "${GITHUB_WORKSPACE}/zap-wrk:/zap/wrk:rw" \
-            ghcr.io/zaproxy/zaproxy:stable \
-            zap-baseline.py -t "http://127.0.0.1:18080/health" -J "zap-gateway-report.json" -I
+            ghcr.io/zaproxy/zaproxy:2.16.0 \
+            zap-baseline.py -t "http://127.0.0.1:18080/health" -J "zap-gateway-report.json" -l MEDIUM
+          # Probe unauthenticated /mcp fail-closed (must return 401, never 500)
+          MCP_STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:18080/mcp)
+          if [ "$MCP_STATUS" != "401" ]; then
+            echo "::error::Gateway /mcp must fail closed with HTTP 401 when unauthenticated, got $MCP_STATUS"
+            exit 1
+          fi
+          node -e '
+            const fs = require("node:fs");
+            const rep = JSON.parse(fs.readFileSync("zap-wrk/zap-gateway-report.json", "utf8"));
+            const blocking = [];
+            for (const site of rep.site || []) {
+              for (const alert of site.alerts || []) {
+                const risk = Number(alert.riskcode || 0);
+                if (risk >= 2 || String(alert.pluginid) === "100000") {
+                  blocking.push({ pluginid: alert.pluginid, risk, name: alert.name, count: alert.count });
+                }
+              }
+            }
+            if (blocking.length > 0) {
+              console.error("Blocking ZAP findings:", JSON.stringify(blocking, null, 2));
+              process.exit(1);
+            }
+          '
 
       - name: Stop Gateway
         if: always()

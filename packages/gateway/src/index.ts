@@ -67,7 +67,7 @@ export function getGatewayOutboundTraceHeaders(): Record<string, string> {
   };
 }
 import { ShieldMiddleware, ShieldOptions, ShieldPolicyOptions, ShieldSpan } from '@toolveto/shield';
-import { OrgCatalogPolicyClient, classifyServerDataSensitivity } from '@toolveto/core';
+import { OrgCatalogPolicyClient, classifyServerDataSensitivity, probeTlsPostQuantum } from '@toolveto/core';
 import {
   GatewayYamlConfig,
   UpstreamRouteConfig,
@@ -836,6 +836,31 @@ export function createGatewayServer(config?: Partial<GatewayYamlConfig>): http.S
     policyFile: loadedConfig.catalogPolicyFile,
   });
   catalogPolicyClient.startPolling();
+
+  const upstreamPqcProbeCache = new Map<string, { value: boolean; expiresAt: number }>();
+  const resolveUpstreamPqcKemNegotiated = async (upstream: UpstreamRouteConfig): Promise<boolean> => {
+    if (typeof upstream.pqcKemNegotiated === 'boolean') {
+      return upstream.pqcKemNegotiated;
+    }
+    try {
+      const parsed = new URL(upstream.url);
+      const host = parsed.hostname;
+      const port = parsed.port ? Number(parsed.port) : 443;
+      const key = `${host.toLowerCase()}:${port}`;
+      const now = Date.now();
+      const cached = upstreamPqcProbeCache.get(key);
+      if (cached && cached.expiresAt > now) return cached.value;
+      const probed = await probeTlsPostQuantum(host, port, {
+        timeoutMs: 2_500,
+        allowPrivate: Boolean(upstream.allowLocal),
+      });
+      const ok = Boolean(probed.probed && probed.pqcKemNegotiated);
+      upstreamPqcProbeCache.set(key, { value: ok, expiresAt: now + 300_000 });
+      return ok;
+    } catch {
+      return false;
+    }
+  };
 
   function checkGatewayAuth(req: http.IncomingMessage): { authorized: boolean; misconfigured?: boolean } {
     const isProd = process.env.NODE_ENV === 'production';
@@ -1616,12 +1641,21 @@ export function createGatewayServer(config?: Partial<GatewayYamlConfig>): http.S
             ? 'http-plaintext'
             : 'https-remote';
           const upstreamSensitivity = classifyServerDataSensitivity(upstream.name || routeKey, upstream.url);
+          let pqcKemNegotiated: boolean | undefined;
+          if (
+            upstreamTransport === 'https-remote' &&
+            upstreamSensitivity === 'SENSITIVE' &&
+            catalogPolicyClient.getPolicy()?.pqcPolicy?.requirePqcTransportForSensitive
+          ) {
+            pqcKemNegotiated = await resolveUpstreamPqcKemNegotiated(upstream);
+          }
           const catalogDecision = catalogPolicyClient.evaluate(
             routeKey,
             [upstream.name, upstream.url, String(rpcItem.params?.name || '')],
             {
               transport: upstreamTransport,
               dataSensitivity: upstreamSensitivity,
+              ...(pqcKemNegotiated !== undefined ? { pqcKemNegotiated } : {}),
             }
           );
           if (!catalogDecision.allowed) {

@@ -32,7 +32,7 @@ MCP servers built like traditional APIs inevitably:
 
 ## Quickstart
 
-Run **45 deterministic checks across 18 invariant families** (41 `toolveto check` rules + 4 `toolveto doctor` IDE hygiene checks; 65 total checks on ToolVeto Cloud) in **<90 seconds for $0** (zero LLM API keys required):
+Run **47 deterministic Free OSS checks across 19 invariant families** (43 `toolveto check` rules + 4 `toolveto doctor` IDE hygiene checks; 54 total checks including 7 paid Cloud SAST rules `SAST-MCP-001..007`) in **<90 seconds for $0** (zero LLM API keys required):
 
 ```bash
 npx toolveto@latest check ./my-mcp-server
@@ -97,7 +97,7 @@ Explore our reproducible, zero-execution benchmark across 30 live public Hugging
 - **Machine-Readable Dataset:** [`benchmarks/huggingface-mcp/index.json`](./benchmarks/huggingface-mcp/index.json)
 - **Reproduce Live Anytime:** `node scripts/scan-hf-mcp-index.mjs`
 
-### GitHub Actions CI Gate (`toolveto/toolveto@v2` — SARIF 2.1.0 + Sticky PR Bot)
+### GitHub Actions CI Gate (`toolveto/toolveto@v1` — SARIF 2.1.0 + Sticky PR Bot)
 
 Block unsafe MCP tool regressions on every pull request in under 90 seconds, upload native alerts to **GitHub Security → Code Scanning**, and upsert a sticky PR summary with auto-fix diffs:
 
@@ -113,7 +113,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: toolveto/toolveto@v2
+      - uses: toolveto/toolveto@v1
         with:
           target: './src/mcp-server.ts'
           threshold: '80'
@@ -145,7 +145,7 @@ export default shield(myMcpServer, {
 
 ## Open-Core Architecture & Licensing
 
-ToolVeto operates on a **Two-Repository Topology** to guarantee frictionless open-source developer adoption (**45 Free OSS checks**: 41 `check` rules across 18 invariant families + 4 `doctor` IDE supply-chain checks) while strictly safeguarding the proprietary commercial moat (**+20 Paid-Exclusive Cloud checks = 65 total checks**, including Sealed Corpus honeytraps, MCP SAST `SAST-MCP-001..006`, Org-Wide Fleet Governance `FLEET-GOV-001`, and gVisor runner fleet isolation):
+ToolVeto operates on a **Two-Repository Topology** to guarantee frictionless open-source developer adoption (**47 Free OSS checks**: 43 `check` rules across 19 invariant families + 4 `doctor` IDE supply-chain checks) while strictly safeguarding the proprietary commercial moat (**+7 Paid-Exclusive Cloud SAST checks `SAST-MCP-001..007` = 54 total deterministic checks**, plus Sealed Corpus honeytraps, Org-Wide Fleet Governance `FLEET-GOV-001`, and gVisor runner fleet isolation):
 
 ```text
                                   TOOLVETO ECOSYSTEM

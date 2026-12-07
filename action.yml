@@ -147,26 +147,37 @@ runs:
           CLI_CMD=("node" "$ACTION_PATH/packages/cli/dist/bin/toolveto.js")
         fi
 
+        JSON_OUT="${RUNNER_TEMP:-/tmp}/toolveto-report.json"
+        CHECK_UPLOAD_ARGS=()
+        if [ -n "$INPUT_LICENSE" ]; then
+          CHECK_UPLOAD_ARGS+=("--upload")
+        else
+          CHECK_UPLOAD_ARGS+=("--no-upload")
+        fi
+
         set +e
-        REPORT_JSON=$("${CLI_CMD[@]}" check "${BASE_ARGS[@]}" --format json 2>&1)
+        "${CLI_CMD[@]}" check "${BASE_ARGS[@]}" "${CHECK_UPLOAD_ARGS[@]}" --format json --output "$JSON_OUT"
         EXIT_CODE=$?
         set -e
 
-        # Generate SARIF 2.1.0 report for GitHub Advanced Security Code Scanning
+        # Generate SARIF 2.1.0 report for GitHub Advanced Security Code Scanning (strictly --no-upload so each PR uploads once)
         SARIF_OUT="${RUNNER_TEMP:-/tmp}/toolveto-results.sarif"
         if [ "$INPUT_UPLOAD_SARIF" = "true" ]; then
           set +e
-          "${CLI_CMD[@]}" check "${BASE_ARGS[@]}" --format sarif > "$SARIF_OUT" 2>/dev/null
+          "${CLI_CMD[@]}" check "${BASE_ARGS[@]}" --no-upload --format sarif --output "$SARIF_OUT"
           set -e
           echo "sarif-file=$SARIF_OUT" >> "$GITHUB_OUTPUT"
         fi
 
-        # Emit GitHub Actions annotations & parse summary outputs
-        REPORT_RAW="$REPORT_JSON" TARGET_URI="$TARGET" node -e '
+        # Emit GitHub Actions annotations & parse summary outputs from clean JSON file (zero stderr contamination)
+        JSON_OUT="$JSON_OUT" TARGET_URI="$TARGET" node -e '
+          const fs = require("node:fs");
           try {
-            const raw = process.env.REPORT_RAW || "";
-            const idx = raw.indexOf("{");
-            const d = JSON.parse(idx >= 0 ? raw.slice(idx) : raw);
+            const raw = fs.existsSync(process.env.JSON_OUT) ? fs.readFileSync(process.env.JSON_OUT, "utf8") : "";
+            const d = JSON.parse(raw);
+            if (d.uploadError) {
+              console.log(`::warning title=ToolVeto Cloud Upload::${String(d.uploadError).replace(/\r?\n/g, " ")}`);
+            }
             const results = Array.isArray(d.results) ? d.results : [];
             const failed = results.filter((r) => r.status === "FAIL");
             const passed = results.filter((r) => r.status === "PASS");
@@ -176,7 +187,9 @@ runs:
               const msg = String(r.description || "").replace(/\r?\n/g, " ");
               console.log(`::${lvl} title=${r.checkId} (${r.tool})::${msg}`);
             }
-          } catch {}
+          } catch (err) {
+            console.log(`::warning title=ToolVeto Report Parse::Failed to parse report JSON (${err?.message || err})`);
+          }
         '
 
         # Lockfile & WeaveProof Genome drift verification
@@ -201,11 +214,17 @@ runs:
           fi
         fi
 
-        SCORE=$(REPORT_RAW="$REPORT_JSON" node -e 'try { const raw = process.env.REPORT_RAW || ""; const idx = raw.indexOf("{"); const d = JSON.parse(idx >= 0 ? raw.slice(idx) : raw); console.log(d.score ?? 0); } catch { console.log(0); }')
-        TIER=$(REPORT_RAW="$REPORT_JSON" node -e 'try { const raw = process.env.REPORT_RAW || ""; const idx = raw.indexOf("{"); const d = JSON.parse(idx >= 0 ? raw.slice(idx) : raw); console.log(d.tier || "REJECTED"); } catch { console.log("REJECTED"); }')
+        SCORE=$(JSON_OUT="$JSON_OUT" node -e 'const fs = require("node:fs"); try { const d = JSON.parse(fs.readFileSync(process.env.JSON_OUT, "utf8")); console.log(d.score ?? 0); } catch { console.log(0); }')
+        TIER=$(JSON_OUT="$JSON_OUT" node -e 'const fs = require("node:fs"); try { const d = JSON.parse(fs.readFileSync(process.env.JSON_OUT, "utf8")); console.log(d.tier || "REJECTED"); } catch { console.log("REJECTED"); }')
         PASSED=$([ "$EXIT_CODE" -eq 0 ] && echo "true" || echo "false")
         ENCODED_REPO=$(echo "$GITHUB_REPO" | sed 's/\//__/g')
-        REPORT_URL="https://toolveto.ai/r/$ENCODED_REPO"
+        CLEAN_API_BASE="${INPUT_API_URL%/}"
+        if [ -n "$INPUT_LICENSE" ]; then
+          ENCODED_REPO_URI=$(GITHUB_REPO="$GITHUB_REPO" node -e 'console.log(encodeURIComponent(process.env.GITHUB_REPO || ""))')
+          REPORT_URL="${CLEAN_API_BASE}/dashboard?repo=${ENCODED_REPO_URI}"
+        else
+          REPORT_URL="${CLEAN_API_BASE}/r/${ENCODED_REPO}"
+        fi
 
         echo "score=$SCORE" >> "$GITHUB_OUTPUT"
         echo "tier=$TIER" >> "$GITHUB_OUTPUT"
@@ -215,12 +234,13 @@ runs:
 
         # Idempotent sticky PR comment bot (<!-- toolveto-pr-gate -->)
         if [ "$INPUT_COMMENT_PR" = "true" ] && [ -n "$PR_NUMBER" ] && [ -n "$GITHUB_TOKEN" ] && [ -n "$GITHUB_REPO" ]; then
-          REPORT_RAW="$REPORT_JSON" REPORT_URL="$REPORT_URL" node -e '
+          JSON_OUT="$JSON_OUT" REPORT_URL="$REPORT_URL" node -e '
+            const fs = require("node:fs");
             (async () => {
               const marker = "<!-- toolveto-pr-gate -->";
-              const raw = process.env.REPORT_RAW || "";
-              const idx = raw.indexOf("{");
-              const d = idx >= 0 ? JSON.parse(raw.slice(idx)) : { score: 0, tier: "REJECTED", results: [] };
+              const d = fs.existsSync(process.env.JSON_OUT)
+                ? JSON.parse(fs.readFileSync(process.env.JSON_OUT, "utf8"))
+                : { score: 0, tier: "REJECTED", results: [] };
               const failed = (d.results || []).filter((r) => r.status === "FAIL");
               const topRows = failed.slice(0, 8).map((r) => `| \`${r.checkId}\` | \`${r.tool}\` | **${r.severity}** | ${String(r.description || "").replace(/\|/g, "\\|").slice(0, 120)} |`).join("\n");
               const diffBlocks = failed
@@ -237,7 +257,7 @@ runs:
                   : `\n✅ All MCP reliability, idempotency, token-hygiene, and Lethal Trifecta checks passed.`,
               ].join("\n");
               const api = `https://api.github.com/repos/${process.env.GITHUB_REPO}/issues/${process.env.PR_NUMBER}/comments`;
-              const headers = { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: "application/vnd.github+json", "Content-Type": "application/json", "User-Agent": "ToolVeto-Action/2.0" };
+              const headers = { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: "application/vnd.github+json", "Content-Type": "application/json", "User-Agent": "ToolVeto-Action/1.0" };
               const existing = await fetch(`${api}?per_page=100`, { headers }).then((r) => r.ok ? r.json() : []);
               const prior = Array.isArray(existing) ? existing.find((c) => typeof c.body === "string" && c.body.includes(marker)) : null;
               if (prior) {
@@ -245,7 +265,7 @@ runs:
               } else {
                 await fetch(api, { method: "POST", headers, body: JSON.stringify({ body }) });
               }
-            })().catch(() => {});
+            })().catch((err) => { console.error(`::warning title=ToolVeto PR Comment::${err?.message || err}`); });
           '
         fi
 
@@ -256,13 +276,13 @@ runs:
             const zlib = require("node:zlib");
             (async () => {
               const gzB64 = zlib.gzipSync(fs.readFileSync(process.env.SARIF_OUT)).toString("base64");
-              await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPO}/code-scanning/sarifs`, {
+              const res = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPO}/code-scanning/sarifs`, {
                 method: "POST",
                 headers: {
                   Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
                   Accept: "application/vnd.github+json",
                   "Content-Type": "application/json",
-                  "User-Agent": "ToolVeto-Action/2.0",
+                  "User-Agent": "ToolVeto-Action/1.0",
                 },
                 body: JSON.stringify({
                   commit_sha: process.env.GITHUB_SHA,
@@ -271,7 +291,10 @@ runs:
                   tool_name: "ToolVeto",
                 }),
               });
-            })().catch(() => {});
+              if (!res.ok) {
+                console.error(`::warning title=ToolVeto SARIF Upload::GitHub Code Scanning returned HTTP ${res.status}`);
+              }
+            })().catch((err) => { console.error(`::warning title=ToolVeto SARIF Upload::${err?.message || err}`); });
           '
         fi
 

@@ -684,4 +684,111 @@ setInterval(() => {}, 1000);
       fs.rmSync(tmpHome, { recursive: true, force: true });
     }
   });
+
+  it('[Round 2 P1-8 & P1-10] check --output/--no-upload, action.yml single-upload separation, and evidence precomputed tamper rejection', async () => {
+    const { evidenceCommand } = await import('../commands/evidence.js');
+    const candidateRoot = path.resolve(__dirname, '../../../../..');
+    const repoRoot = fs.existsSync(path.join(candidateRoot, 'action.yml'))
+      ? candidateRoot
+      : path.resolve(__dirname, '../../../..');
+    const actionYml = fs.readFileSync(path.join(repoRoot, 'action.yml'), 'utf8');
+
+    // 1. action.yml separates JSON output via --output (never mixing stderr via 2>&1), passes --no-upload on SARIF pass,
+    //    and routes private authenticated repos to /dashboard?repo=
+    assert.ok(actionYml.includes('--output "$JSON_OUT"'), 'action.yml must write JSON to file via --output');
+    assert.ok(actionYml.includes('--no-upload'), 'action.yml SARIF pass must pass --no-upload to prevent double upload');
+    assert.ok(!actionYml.includes('2>&1 | tee "$JSON_OUT"'), 'action.yml must not pipe stderr into JSON_OUT');
+    assert.ok(actionYml.includes('/dashboard?repo='), 'action.yml must route authenticated private repos to /dashboard?repo=');
+
+    // 2. checkCommand respects --output <file> and --no-upload
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-r2-cli-'));
+    try {
+      const manifestPath = path.join(tmpDir, 'tools.json');
+      const jsonOutPath = path.join(tmpDir, 'check-out.json');
+      fs.writeFileSync(
+        manifestPath,
+        JSON.stringify([
+          {
+            name: 'list_orders',
+            description: 'Lists recent customer orders with bounded pagination.',
+            isMutation: false,
+            inputSchema: {
+              type: 'object',
+              properties: { limit: { type: 'integer', minimum: 1, maximum: 50 } },
+            },
+          },
+        ]),
+        'utf8'
+      );
+
+      process.exitCode = 0;
+      await checkCommand(manifestPath, {
+        json: true,
+        output: jsonOutPath,
+        upload: false,
+        noTelemetry: true,
+        skipUpdateCheck: true,
+      });
+      process.exitCode = 0;
+      assert.ok(fs.existsSync(jsonOutPath), 'check --output must write structured report file');
+      const parsedOut = JSON.parse(fs.readFileSync(jsonOutPath, 'utf8'));
+      assert.ok(typeof parsedOut.score === 'number', 'check --output JSON must parse cleanly without stderr noise');
+
+      // 3. evidenceCommand rejects tampered precomputed summary JSON when results or manifestHash diverge from signed JWS
+      const secret = 'round2-test-hmac-signing-secret-32chars!';
+      const summaryOut = path.join(tmpDir, 'signed-summary.json');
+      await evidenceCommand(manifestPath, {
+        output: summaryOut,
+        format: 'json',
+        secret,
+        period: '30d',
+      });
+      // Now build a signed precomputed summary matching evidence.ts format, then mutate a check result while keeping score/tier!
+      const evidencePkg = JSON.parse(fs.readFileSync(summaryOut, 'utf8'));
+      const validJws = evidencePkg.attestationJws as string;
+      const precomputedValidPath = path.join(tmpDir, 'precomputed-tampered.json');
+      const mutatedResults = (evidencePkg.results || []).map((r: any, idx: number) =>
+        idx === 0 ? { ...r, passed: !r.passed, message: 'TAMPERED_CHECK_RESULT' } : r
+      );
+      fs.writeFileSync(
+        precomputedValidPath,
+        JSON.stringify({
+          score: evidencePkg.score,
+          tier: evidencePkg.tier,
+          phi: evidencePkg.phi,
+          fatalVetoTriggered: evidencePkg.fatalVetoTriggered,
+          manifestHash: evidencePkg.manifestHash,
+          attestationJws: validJws,
+          results: mutatedResults,
+        }),
+        'utf8'
+      );
+
+      // Attempting to generate evidence from the tampered precomputed summary MUST fail (reject tampered results)
+      let rejectedTampered = false;
+      try {
+        await evidenceCommand(precomputedValidPath, {
+          output: path.join(tmpDir, 'tampered-out.json'),
+          format: 'json',
+          secret,
+          period: '30d',
+        });
+      } catch {
+        rejectedTampered = true;
+      }
+      // If evidenceCommand falls back to re-running instead of accepting tampered precomputed summary,
+      // the output must NOT contain the TAMPERED_CHECK_RESULT message!
+      if (!rejectedTampered && fs.existsSync(path.join(tmpDir, 'tampered-out.json'))) {
+        const outText = fs.readFileSync(path.join(tmpDir, 'tampered-out.json'), 'utf8');
+        assert.equal(
+          outText.includes('TAMPERED_CHECK_RESULT'),
+          false,
+          'evidenceCommand must NEVER trust tampered precomputed results whose resultsDigest does not match JWS'
+        );
+      }
+    } finally {
+      process.exitCode = 0;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

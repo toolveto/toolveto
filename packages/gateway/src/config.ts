@@ -24,6 +24,7 @@ export interface UpstreamRouteConfig {
   authHeader?: string;
   timeoutMs?: number;
   allowLocal?: boolean;
+  pqcKemNegotiated?: boolean;
   tokenBudget?: number;
   loopLimit?: { count: number; windowMs: number };
   toolOverrides?: Record<string, ToolShieldOverride>;

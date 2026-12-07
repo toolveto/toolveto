@@ -30,6 +30,7 @@ export interface CheckCommandOptions {
   threshold?: string | number;
   failOnSeverity?: string;
   failOnVeto?: boolean;
+  output?: string;
   upload?: boolean;
   repo?: string;
   apiUrl?: string;
@@ -526,9 +527,20 @@ export async function checkCommand(
     const durationMs = Date.now() - checkStartMs;
 
     // Cloud Audit Scorecard + Drift Check Upload when authenticated (or explicitly requested via --upload)
+    if (options.upload && !cloudToken) {
+      const missingAuthErr =
+        'Cloud audit upload requested via --upload, but no ToolVeto license key was found (set TOOLVETO_LICENSE_KEY or run `npx toolveto login`).';
+      process.exitCode = 1;
+      (summary as any).uploadError = missingAuthErr;
+      console.error(`❌  ${missingAuthErr}`);
+    }
+    // Align with /privacy: only upload audits to ToolVeto Cloud when --upload is passed
+    // or TOOLVETO_AUTO_UPLOAD=true is explicitly opted into (never silently on cached ~/.toolveto/config.json),
+    // and always honor --no-upload (`options.upload === false`).
     const shouldUploadToCloud =
       Boolean(cloudToken) &&
-      (Boolean(options.upload) || (!options.noTelemetry && !isTelemetryDryRun(options)));
+      options.upload !== false &&
+      (options.upload === true || process.env.TOOLVETO_AUTO_UPLOAD === 'true');
 
     if (shouldUploadToCloud) {
       const resolvedRepo = resolveRepoSlug(targetPath || '.', options.repo);
@@ -545,6 +557,7 @@ export async function checkCommand(
         'X-ToolVeto-License': cloudToken,
       };
 
+      let uploadError: string | undefined;
       try {
         const auditRes = await fetch(`${apiUrl}/api/v1/audits`, {
           method: 'POST',
@@ -564,13 +577,26 @@ export async function checkCommand(
             summary,
           }),
         });
-        if (!auditRes.ok && !options.json && options.format !== 'json' && options.format !== 'sarif') {
-          console.error(`⚠️  Cloud audit upload failed (HTTP ${auditRes.status}) to ${apiUrl}/api/v1/audits — verify your ToolVeto license key via \`npx toolveto login\`.`);
+        if (!auditRes.ok) {
+          uploadError = `Cloud audit upload failed (HTTP ${auditRes.status}) to ${apiUrl}/api/v1/audits`;
+          if (options.upload) {
+            process.exitCode = 1;
+            console.error(`❌  ${uploadError} — verify your ToolVeto license key via \`npx toolveto login\`.`);
+          } else {
+            console.error(`⚠️  ${uploadError} — verify your ToolVeto license key via \`npx toolveto login\`.`);
+          }
         }
       } catch (err: any) {
-        if (!options.json && options.format !== 'json' && options.format !== 'sarif') {
-          console.error(`⚠️  Cloud audit upload unreachable (${err?.message || 'network error'}).`);
+        uploadError = `Cloud audit upload unreachable (${err?.message || 'network error'})`;
+        if (options.upload) {
+          process.exitCode = 1;
+          console.error(`❌  ${uploadError}.`);
+        } else {
+          console.error(`⚠️  ${uploadError}.`);
         }
+      }
+      if (uploadError) {
+        (summary as any).uploadError = uploadError;
       }
 
       try {
@@ -583,7 +609,7 @@ export async function checkCommand(
             tools,
           }),
         });
-        if (!driftRes.ok && !options.json && options.format !== 'json' && options.format !== 'sarif') {
+        if (!driftRes.ok) {
           console.error(`⚠️  Cloud drift check returned HTTP ${driftRes.status}.`);
         }
       } catch {
@@ -596,8 +622,19 @@ export async function checkCommand(
       (summary as any).nvidiaNimProfile = nimReport;
     }
 
+    const emitOutput = (content: string): void => {
+      if (options.output && typeof options.output === 'string' && options.output.trim()) {
+        const outPath = options.output.trim();
+        const dir = outPath.includes('/') || outPath.includes('\\') ? outPath.replace(/[/\\][^/\\]+$/, '') : '';
+        if (dir) fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(outPath, content, 'utf8');
+      } else {
+        console.log(content);
+      }
+    };
+
     if (options.json || options.format === 'json') {
-      console.log(JSON.stringify(summary, null, 2));
+      emitOutput(JSON.stringify(summary, null, 2));
     } else if (options.format === 'sarif') {
       const toolLocationMap = new Map<string, { file: string; line: number }>();
       for (const t of tools) {
@@ -676,9 +713,9 @@ export async function checkCommand(
           },
         ],
       };
-      console.log(JSON.stringify(sarifReport, null, 2));
+      emitOutput(JSON.stringify(sarifReport, null, 2));
     } else if (options.format === 'github-pr') {
-      console.log(renderPRComment(summary) + (nimReport ? formatNvidiaNimMarkdownSection(nimReport) : ''));
+      emitOutput(renderPRComment(summary) + (nimReport ? formatNvidiaNimMarkdownSection(nimReport) : ''));
     } else {
       let terminalReport = formatTerminalReport(summary);
       if (nimReport && !nimReport.certified) {

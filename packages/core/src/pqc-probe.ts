@@ -13,6 +13,14 @@ interface MlDsa65Module {
 
 let cachedMlDsa65: MlDsa65Module | null = null;
 
+export async function preloadMlDsa65(): Promise<MlDsa65Module> {
+  if (!cachedMlDsa65) {
+    const mod = (await import('@noble/post-quantum/ml-dsa.js')) as { ml_dsa65: MlDsa65Module };
+    cachedMlDsa65 = mod.ml_dsa65;
+  }
+  return cachedMlDsa65;
+}
+
 export function loadMlDsa65(): MlDsa65Module {
   if (!cachedMlDsa65) {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -28,7 +36,7 @@ const MLDSA65_SIG_BYTES = 3309;
 export function verifyMlDsa65DetachedJws(
   token: string,
   publicKeyBytes: Uint8Array,
-  options?: { allowNoExp?: boolean; nowSec?: number }
+  options?: { allowNoExp?: boolean; ignoreExpiry?: boolean; nowSec?: number }
 ): { valid: boolean; header?: Record<string, unknown>; payload?: Record<string, unknown>; error?: string } {
   const trimmed = String(token || '').trim();
   if (!trimmed) {
@@ -60,23 +68,25 @@ export function verifyMlDsa65DetachedJws(
       return { valid: false, header, payload, error: 'ML-DSA-65 post-quantum signature verification failed' };
     }
     const nowSec = options?.nowSec ?? Math.floor(Date.now() / 1000);
-    if (payload.nbf !== undefined) {
-      const nbf = typeof payload.nbf === 'number' && Number.isFinite(payload.nbf)
-        ? (payload.nbf > 1e11 ? Math.floor(payload.nbf / 1000) : payload.nbf)
-        : NaN;
-      if (!Number.isFinite(nbf) || nbf > nowSec + 60) {
-        return { valid: false, header, payload, error: 'ML-DSA-65 token not yet valid (nbf in future)' };
+    if (!options?.ignoreExpiry) {
+      if (payload.nbf !== undefined) {
+        const nbf = typeof payload.nbf === 'number' && Number.isFinite(payload.nbf)
+          ? (payload.nbf > 1e11 ? Math.floor(payload.nbf / 1000) : payload.nbf)
+          : NaN;
+        if (!Number.isFinite(nbf) || nbf > nowSec + 60) {
+          return { valid: false, header, payload, error: 'ML-DSA-65 token not yet valid (nbf in future)' };
+        }
       }
-    }
-    if (payload.exp !== undefined) {
-      const exp = typeof payload.exp === 'number' && Number.isFinite(payload.exp)
-        ? (payload.exp > 1e11 ? Math.floor(payload.exp / 1000) : payload.exp)
-        : NaN;
-      if (!Number.isFinite(exp) || nowSec > exp) {
-        return { valid: false, header, payload, error: 'ML-DSA-65 token expired' };
+      if (payload.exp !== undefined) {
+        const exp = typeof payload.exp === 'number' && Number.isFinite(payload.exp)
+          ? (payload.exp > 1e11 ? Math.floor(payload.exp / 1000) : payload.exp)
+          : NaN;
+        if (!Number.isFinite(exp) || nowSec > exp) {
+          return { valid: false, header, payload, error: 'ML-DSA-65 token expired' };
+        }
+      } else if (!options?.allowNoExp) {
+        return { valid: false, header, payload, error: 'ML-DSA-65 token missing required exp claim' };
       }
-    } else if (!options?.allowNoExp) {
-      return { valid: false, header, payload, error: 'ML-DSA-65 token missing required exp claim' };
     }
     return { valid: true, header, payload };
   } catch (err: any) {
