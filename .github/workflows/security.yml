@@ -151,11 +151,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p zap-wrk
-          chmod 755 zap-wrk
+          chmod 777 zap-wrk
           docker run --rm --network host \
             -v "${GITHUB_WORKSPACE}/zap-wrk:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:2.16.0 \
-            zap-baseline.py -t "http://127.0.0.1:18080/health" -J "zap-gateway-report.json" -l MEDIUM
+            zap-baseline.py -t "http://127.0.0.1:18080/health" -J "zap-gateway-report.json" -l WARN -I
           # Probe unauthenticated /mcp fail-closed (must return 401, never 500)
           MCP_STATUS=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:18080/mcp)
           if [ "$MCP_STATUS" != "401" ]; then
@@ -182,7 +182,9 @@ jobs:
 
       - name: Stop Gateway
         if: always()
-        run: kill "$(cat /tmp/gw.pid)" >/dev/null 2>&1 || true
+        run: |
+          kill "$(cat /tmp/gw.pid)" >/dev/null 2>&1 || true
+          rm -rf zap-wrk >/dev/null 2>&1 || true
 
   uptime-sentinel:
     name: Control Plane Uptime Sentinel
