@@ -97,7 +97,7 @@ export function createProgram(): Command {
   program
     .command('doctor')
     .description('Audit local IDE MCP configs (Cursor, Claude Desktop, Windsurf, VS Code) for floating @latest versions, plaintext secrets, and unwrapped servers')
-    .argument('[target]', 'Path to MCP client config file or workspace directory', '.')
+    .argument('[target]', 'Path to MCP client config file or workspace directory')
     .option('--ide <ide>', 'Target IDE config: cursor | claude | windsurf | vscode | auto', 'auto')
     .option('--fix', 'Pin floating @latest versions, migrate plaintext secrets to ~/.toolveto/secrets.env (0600), wrap servers with @toolveto/shield, and emit toolveto-ide.lock.json')
     .option('--registry-url <url>', 'Custom npm registry URL for resolving @latest versions')
@@ -142,6 +142,7 @@ export function createProgram(): Command {
     .option('--api-url <url>', 'ToolVeto Cloud API URL for runtime span & drift sync')
     .option('--license-key <key>', 'ToolVeto Cloud license key for telemetry authentication')
     .option('--repo <name>', 'Repository / service label for Cloud telemetry')
+    .option('--pass-env <keys>', 'Comma-separated allowlist of parent env var names to forward to stdio upstream')
     .action(async (commandArgs, options) => {
       await proxyCommand(options, Array.isArray(commandArgs) ? commandArgs : []);
     });

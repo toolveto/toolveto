@@ -113,13 +113,20 @@ export async function wrapCommand(
     return undefined;
   }
 
-  if (!parsed || typeof parsed.mcpServers !== 'object' || parsed.mcpServers === null) {
-    console.error(`\n❌ Error: Config file at ${configPath} does not contain a valid 'mcpServers' object.\n`);
+  const serversKey =
+    parsed && typeof parsed.mcpServers === 'object' && parsed.mcpServers !== null
+      ? 'mcpServers'
+      : parsed && typeof parsed.servers === 'object' && parsed.servers !== null
+        ? 'servers'
+        : null;
+
+  if (!serversKey) {
+    console.error(`\n❌ Error: Config file at ${configPath} does not contain a valid 'mcpServers' or 'servers' object.\n`);
     process.exitCode = 1;
     return undefined;
   }
 
-  const servers = parsed.mcpServers as Record<string, any>;
+  const servers = parsed[serversKey] as Record<string, any>;
   const wrappedServers: string[] = [];
   const unwrappedServers: string[] = [];
   const collisions: string[] = [];
@@ -249,6 +256,25 @@ export async function wrapCommand(
       ...(origUrl !== undefined ? { url: origUrl } : {}),
     };
 
+    const BLOCKED_PASS_ENV = new Set([
+      'NODE_OPTIONS',
+      'LD_PRELOAD',
+      'DYLD_INSERT_LIBRARIES',
+      'DYLD_LIBRARY_PATH',
+      'PYTHONPATH',
+      'BASH_ENV',
+      'ENV',
+    ]);
+    const declaredEnvKeys =
+      entry.env && typeof entry.env === 'object' && !Array.isArray(entry.env)
+        ? Object.keys(entry.env).filter(
+            (k) =>
+              /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) &&
+              !k.toUpperCase().startsWith('TOOLVETO_') &&
+              !BLOCKED_PASS_ENV.has(k.toUpperCase())
+          )
+        : [];
+
     const baseProxyArgs = [
       '-y',
       'toolveto',
@@ -258,6 +284,7 @@ export async function wrapCommand(
       serverName,
       '--token-budget',
       String(tokenBudget),
+      ...(hasStdioCommand && declaredEnvKeys.length > 0 ? ['--pass-env', declaredEnvKeys.join(',')] : []),
       ...(options.strict ? ['--strict'] : []),
       ...(options.lockfile ? ['--lockfile', options.lockfile] : []),
     ];

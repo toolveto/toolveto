@@ -71,7 +71,11 @@ function resolveIdeConfigFile(targetPath?: string, ide: string = 'auto'): { path
         }
       }
     }
-    return { path: null, ideClient: ide };
+    // If the user explicitly passed a non-'.' target path that wasn't found, fail closed;
+    // for '.' with no local project config, fall through to global IDE config discovery.
+    if (targetPath !== '.') {
+      return { path: null, ideClient: ide };
+    }
   }
 
   const searchOrder: Array<{ file: string; client: string }> = [];
@@ -311,7 +315,11 @@ export async function doctorCommand(
   }
 
   const servers: Record<string, any> =
-    parsed && typeof parsed.mcpServers === 'object' && parsed.mcpServers !== null ? parsed.mcpServers : {};
+    parsed && typeof parsed.mcpServers === 'object' && parsed.mcpServers !== null
+      ? parsed.mcpServers
+      : parsed && typeof parsed.servers === 'object' && parsed.servers !== null
+        ? parsed.servers
+        : {};
   const serverEntries = Object.entries(servers);
   const findings: DoctorFinding[] = [];
   const unhealthyServerSet = new Set<string>();
