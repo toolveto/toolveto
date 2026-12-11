@@ -37,6 +37,7 @@ export interface CheckCommandOptions {
   skipUpdateCheck?: boolean;
   noTelemetry?: boolean;
   telemetryDryRun?: boolean;
+  contributeGenome?: boolean;
 }
 
 export interface NvidiaNimCertificationReport {
@@ -750,6 +751,9 @@ export async function checkCommand(
         noTelemetry: options.noTelemetry,
         skipUpdateCheck: options.skipUpdateCheck,
         telemetryDryRun: options.telemetryDryRun,
+        contributeGenome: options.contributeGenome,
+        repo: options.repo,
+        protocols: Array.from(new Set(tools.map((t) => t.protocol || 'mcp'))),
         apiUrl: options.apiUrl,
       },
     });

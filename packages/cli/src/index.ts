@@ -59,6 +59,7 @@ export function createProgram(): Command {
     .option('--skip-update-check', 'Skip checking for new ToolVeto CLI versions and update notices (Trivy/Grype compatible)')
     .option('--no-telemetry', 'Disable anonymous CLI run telemetry (or set DO_NOT_TRACK=1 / TOOLVETO_NO_TELEMETRY=1)')
     .option('--telemetry-dry-run', 'Print the exact anonymized telemetry JSON payload to stderr and make zero network calls (or set TOOLVETO_TELEMETRY_DRY_RUN=1)')
+    .option('--contribute-genome', 'Opt in to share anonymized public-package behavioral risk signatures (protocol, fatal veto count) with the ToolVeto Public Risk Genome')
     .action(async (target, options) => {
       await checkCommand(target, options);
     });
@@ -97,7 +98,7 @@ export function createProgram(): Command {
   program
     .command('doctor')
     .description('Audit local IDE MCP configs (Cursor, Claude Desktop, Windsurf, VS Code) for floating @latest versions, plaintext secrets, and unwrapped servers')
-    .argument('[target]', 'Path to MCP client config file or workspace directory', '.')
+    .argument('[target]', 'Path to MCP client config file or workspace directory')
     .option('--ide <ide>', 'Target IDE config: cursor | claude | windsurf | vscode | auto', 'auto')
     .option('--fix', 'Pin floating @latest versions, migrate plaintext secrets to ~/.toolveto/secrets.env (0600), wrap servers with @toolveto/shield, and emit toolveto-ide.lock.json')
     .option('--registry-url <url>', 'Custom npm registry URL for resolving @latest versions')
@@ -142,6 +143,7 @@ export function createProgram(): Command {
     .option('--api-url <url>', 'ToolVeto Cloud API URL for runtime span & drift sync')
     .option('--license-key <key>', 'ToolVeto Cloud license key for telemetry authentication')
     .option('--repo <name>', 'Repository / service label for Cloud telemetry')
+    .option('--pass-env <keys>', 'Comma-separated allowlist of parent env var names to forward to stdio upstream')
     .action(async (commandArgs, options) => {
       await proxyCommand(options, Array.isArray(commandArgs) ? commandArgs : []);
     });

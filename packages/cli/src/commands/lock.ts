@@ -24,12 +24,14 @@ export interface ToolVetoLockfile {
   generatedAt: string;
   target: string;
   manifestHash: string;
+  protocols?: string[];
   tools: Record<
     string,
     {
       sha256: string;
       descriptionLength: number;
       isMutation: boolean;
+      protocol?: string;
     }
   >;
 }
@@ -178,8 +180,11 @@ export async function lockCommand(targetPath?: string, options: LockCommandOptio
       sha256,
       descriptionLength: (tool.description || '').length,
       isMutation: Boolean(tool.isMutation),
+      protocol: tool.protocol || 'mcp',
     };
   }
+
+  const detectedProtocols = Array.from(new Set(tools.map((t) => t.protocol || 'mcp'))).sort();
 
   const rawManifestHex = crypto.createHash('sha256').update(canonicalizeJson(toolEntries)).digest('hex');
   const manifestHash = `sha256:${rawManifestHex}`;
@@ -223,10 +228,11 @@ export async function lockCommand(targetPath?: string, options: LockCommandOptio
   }
 
   const lockData: ToolVetoLockfile = {
-    version: '1.0',
+    version: '1.1',
     generatedAt: new Date().toISOString(),
     target,
     manifestHash,
+    protocols: detectedProtocols,
     tools: toolEntries,
   };
 
