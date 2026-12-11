@@ -59,6 +59,7 @@ export function createProgram(): Command {
     .option('--skip-update-check', 'Skip checking for new ToolVeto CLI versions and update notices (Trivy/Grype compatible)')
     .option('--no-telemetry', 'Disable anonymous CLI run telemetry (or set DO_NOT_TRACK=1 / TOOLVETO_NO_TELEMETRY=1)')
     .option('--telemetry-dry-run', 'Print the exact anonymized telemetry JSON payload to stderr and make zero network calls (or set TOOLVETO_TELEMETRY_DRY_RUN=1)')
+    .option('--contribute-genome', 'Opt in to share anonymized public-package behavioral risk signatures (protocol, fatal veto count) with the ToolVeto Public Risk Genome')
     .action(async (target, options) => {
       await checkCommand(target, options);
     });

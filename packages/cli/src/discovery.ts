@@ -10,6 +10,9 @@ import {
   StaticSourceFile,
 } from '@toolveto/core';
 import { extractSourceContextFromDir } from './static-extractors.js';
+import { isOpenApiDocument, extractToolsFromOpenApi, parseOpenApiYaml } from './adapters/openapi.js';
+import { isA2aAgentCard, extractToolsFromA2aAgentCard } from './adapters/a2a.js';
+import { extractPythonAgentSdkTools, extractTsAgentSdkTools } from './adapters/agent-sdk.js';
 
 export interface DiscoverToolsOptions {
   timeoutMs?: number;
@@ -351,9 +354,24 @@ export function extractToolsStaticallyFromDir(dirPath: string): McpToolDefinitio
     }
   }
 
-  for (const extraTool of extractSourceContextFromDir(dirPath).tools) {
+  const sourceCtx = extractSourceContextFromDir(dirPath);
+  for (const extraTool of sourceCtx.tools) {
     if (!byName.has(extraTool.name)) {
       byName.set(extraTool.name, extraTool);
+    }
+  }
+  // Protocol-agnostic non-MCP Agent SDK tool extraction (OpenAI Agents SDK, LangChain/LangGraph, CrewAI, PydanticAI, Vercel AI SDK)
+  for (const sf of sourceCtx.sourceFiles) {
+    const sdkTools =
+      sf.language === 'python'
+        ? extractPythonAgentSdkTools(sf.content, sf.path)
+        : sf.language === 'typescript' || sf.language === 'javascript'
+          ? extractTsAgentSdkTools(sf.content, sf.path)
+          : [];
+    for (const sdkTool of sdkTools) {
+      if (!byName.has(sdkTool.name)) {
+        byName.set(sdkTool.name, sdkTool);
+      }
     }
   }
 
@@ -366,6 +384,12 @@ export function extractToolsFromJson(parsed: any, baseDir: string): McpToolDefin
   }
   if (parsed && Array.isArray(parsed.tools)) {
     return parsed.tools;
+  }
+  if (isOpenApiDocument(parsed)) {
+    return extractToolsFromOpenApi(parsed);
+  }
+  if (isA2aAgentCard(parsed)) {
+    return extractToolsFromA2aAgentCard(parsed);
   }
   if (parsed && parsed.name && parsed.inputSchema) {
     return [parsed];
@@ -487,13 +511,21 @@ export async function discoverToolsFromTarget(
       if (fs.existsSync(resolvedTarget)) {
         const stat = fs.statSync(resolvedTarget);
 
-        // 2. Direct JSON Schema / Manifest / Multi-Server Config file
+        // 2. Direct JSON Schema / Manifest / OpenAPI / A2A AgentCard / Multi-Server Config file
         if (stat.isFile() && resolvedTarget.endsWith('.json')) {
           const content = fs.readFileSync(resolvedTarget, 'utf-8');
           const parsed = JSON.parse(content);
           tools = extractToolsFromJson(parsed, path.dirname(resolvedTarget));
           if (tools.length === 0 && parsed?.mcpServers && execAllowed) {
             tools = await discoverLiveToolsFromMcpConfig(parsed, timeoutMs, options.allowExec);
+          }
+        }
+        // 2a. Direct OpenAPI YAML specification (.yaml / .yml)
+        else if (stat.isFile() && (resolvedTarget.endsWith('.yaml') || resolvedTarget.endsWith('.yml'))) {
+          const content = fs.readFileSync(resolvedTarget, 'utf-8');
+          const parsed = parseOpenApiYaml(content);
+          if (parsed && isOpenApiDocument(parsed)) {
+            tools = extractToolsFromOpenApi(parsed);
           }
         }
         // 2b. Direct Go/TypeScript/TSX source file (safe zero-exec static AST extraction)
@@ -555,6 +587,15 @@ export async function discoverToolsFromTarget(
             path.join(resolvedTarget, '.cursor', 'mcp.json'),
             path.join(resolvedTarget, '.vscode', 'mcp.json'),
             path.join(resolvedTarget, 'claude_desktop_config.json'),
+            path.join(resolvedTarget, 'openapi.json'),
+            path.join(resolvedTarget, 'swagger.json'),
+            path.join(resolvedTarget, '.well-known', 'agent.json'),
+            path.join(resolvedTarget, 'agent.json'),
+            path.join(resolvedTarget, 'agent-card.json'),
+          ];
+          const yamlCandidates = [
+            path.join(resolvedTarget, 'openapi.yaml'),
+            path.join(resolvedTarget, 'openapi.yml'),
           ];
 
           for (const candidate of jsonCandidates) {
@@ -574,6 +615,24 @@ export async function discoverToolsFromTarget(
                 if (liveTools.length > 0) {
                   tools = liveTools;
                   break;
+                }
+              }
+            }
+          }
+
+          if (tools.length === 0) {
+            for (const candidate of yamlCandidates) {
+              if (fs.existsSync(candidate) && !fs.lstatSync(candidate).isSymbolicLink()) {
+                const realCandidate = fs.realpathSync(candidate);
+                const relCand = path.relative(realTargetDir, realCandidate);
+                if (relCand.startsWith('..') || path.isAbsolute(relCand)) continue;
+                const parsed = parseOpenApiYaml(fs.readFileSync(realCandidate, 'utf-8'));
+                if (parsed && isOpenApiDocument(parsed)) {
+                  const extracted = extractToolsFromOpenApi(parsed);
+                  if (extracted.length > 0) {
+                    tools = extracted;
+                    break;
+                  }
                 }
               }
             }

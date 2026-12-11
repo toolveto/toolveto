@@ -268,6 +268,12 @@ export interface CliCheckPayload {
   criticalFailures: number;
   failedCheckIds: string[];
   durationMs: number;
+  genomeSignal?: {
+    slug: string;
+    contributeGenome: boolean;
+    protocols: string[];
+    fatalVetoCount: number;
+  };
 }
 
 export interface VersionCheckResponse {
@@ -905,6 +911,9 @@ export async function runPlgTelemetryAndUpdateCheck(params: {
     noTelemetry?: boolean;
     skipUpdateCheck?: boolean;
     telemetryDryRun?: boolean;
+    contributeGenome?: boolean;
+    repo?: string;
+    protocols?: string[];
     customHomeDir?: string;
     apiUrl?: string;
     weaveproof?: boolean;
@@ -993,6 +1002,18 @@ export async function runPlgTelemetryAndUpdateCheck(params: {
     criticalFailures,
     failedCheckIds: failedResults.map((r) => r.checkId).slice(0, 15),
     durationMs: Math.max(1, Math.round(params.durationMs)),
+    ...(params.options?.contributeGenome && (params.options.repo || ciInfo.ciRepoIdentity)
+      ? {
+          genomeSignal: {
+            slug: String(params.options.repo || ciInfo.ciRepoIdentity || '').trim(),
+            contributeGenome: true,
+            protocols: Array.isArray(params.options.protocols) && params.options.protocols.length > 0
+              ? params.options.protocols
+              : ['mcp'],
+            fatalVetoCount: fatalVetoCodes.length,
+          },
+        }
+      : {}),
   };
 
   if (licenseLifecycle.warningBanner) {

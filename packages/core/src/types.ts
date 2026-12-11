@@ -78,11 +78,14 @@ export interface McpSourceLocation {
   language: 'typescript' | 'javascript' | 'python' | 'go' | 'json';
 }
 
+export type ToolProtocol = 'mcp' | 'openapi' | 'agent-sdk' | 'a2a';
+
 export interface McpToolDefinition {
   name: string;
   description?: string;
   inputSchema: ToolParameterSchema;
   outputSchema?: Record<string, any>;
+  protocol?: ToolProtocol;
   isMutation?: boolean;
   idempotentHint?: boolean;
   readOnlyHint?: boolean;
