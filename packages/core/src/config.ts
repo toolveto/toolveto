@@ -26,8 +26,10 @@ export interface ToolvetoConfig {
   fixtures?: Record<string, unknown>;
 }
 
+const FORBIDDEN_YAML_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function parseSimpleYaml(content: string): Record<string, any> {
-  const result: Record<string, any> = {};
+  const result: Record<string, any> = Object.create(null);
   const lines = content.split('\n');
   let currentSection: string | null = null;
 
@@ -37,8 +39,13 @@ export function parseSimpleYaml(content: string): Record<string, any> {
 
     // Check for nested section
     if (line.match(/^[a-zA-Z0-9_-]+:\s*$/)) {
-      currentSection = trimmed.replace(':', '');
-      result[currentSection] = {};
+      const sectionKey = trimmed.replace(':', '');
+      if (FORBIDDEN_YAML_KEYS.has(sectionKey)) {
+        currentSection = null;
+        continue;
+      }
+      currentSection = sectionKey;
+      result[currentSection] = Object.create(null);
       continue;
     }
 
@@ -46,6 +53,7 @@ export function parseSimpleYaml(content: string): Record<string, any> {
       const match = trimmed.match(/^([a-zA-Z0-9_-]+):\s*(.*)$/);
       if (match) {
         const key = match[1];
+        if (FORBIDDEN_YAML_KEYS.has(key)) continue;
         let val: any = match[2].trim();
         if (val === 'true') val = true;
         else if (val === 'false') val = false;
@@ -62,6 +70,7 @@ export function parseSimpleYaml(content: string): Record<string, any> {
     if (match) {
       currentSection = null;
       const key = match[1];
+      if (FORBIDDEN_YAML_KEYS.has(key)) continue;
       let val: any = match[2].trim();
       if (val === 'true') val = true;
       else if (val === 'false') val = false;

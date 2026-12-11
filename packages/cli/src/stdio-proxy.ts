@@ -24,6 +24,8 @@ export interface StdioShieldProxyOptions {
   command?: string;
   args?: string[];
   env?: Record<string, string>;
+  /** Explicit allowlist of parent process.env keys declared in IDE mcp.json entry.env */
+  passEnvKeys?: string[];
   serverName?: string;
   upstreamUrl?: string;
   upstreamHeaders?: Record<string, string>;
@@ -95,11 +97,21 @@ const BLOCKED_LOADER_ENV_VARS = new Set([
 
 function buildSanitizedChildEnv(
   vaultSecrets: Record<string, string>,
-  explicitEnv?: Record<string, string>
+  explicitEnv?: Record<string, string>,
+  passEnvKeys?: string[]
 ): Record<string, string> {
+  const allowedPassKeys = new Set(
+    (passEnvKeys || [])
+      .map((k) => String(k || '').trim())
+      .filter((k) => k.length > 0 && !k.toUpperCase().startsWith('TOOLVETO_') && !BLOCKED_LOADER_ENV_VARS.has(k.toUpperCase()))
+  );
   const safeParentEnv: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (typeof v === 'string' && SAFE_PARENT_ENV_ALLOWLIST.has(k) && !BLOCKED_LOADER_ENV_VARS.has(k.toUpperCase())) {
+    if (
+      typeof v === 'string' &&
+      (SAFE_PARENT_ENV_ALLOWLIST.has(k) || allowedPassKeys.has(k)) &&
+      !BLOCKED_LOADER_ENV_VARS.has(k.toUpperCase())
+    ) {
       safeParentEnv[k] = v;
     }
   }
@@ -309,7 +321,7 @@ export async function startStdioShieldProxy(options: StdioShieldProxyOptions): P
 
     child = spawn(resolvedCmd, options.args || [], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: buildSanitizedChildEnv(vaultSecrets, options.env),
+      env: buildSanitizedChildEnv(vaultSecrets, options.env, options.passEnvKeys),
       ...(process.platform === 'win32' && /\.(cmd|bat)$/i.test(resolvedCmd) ? { shell: true } : {}),
     });
 

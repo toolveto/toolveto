@@ -411,6 +411,15 @@ export async function discoverCommand(options: DiscoverOptions = {}): Promise<Di
       if (quarantinedCount > 0) {
         process.exitCode = 1;
       }
+    } else {
+      // Fail closed when catalog enforcement or an explicit policy file was requested
+      // but the signed policy could not be fetched or verified.
+      process.exitCode = 1;
+      if (!options.json) {
+        console.error(
+          '\n❌ Error: Failed to load or verify organization catalog policy (--enforce-catalog / --policy-file). Failing closed.\n'
+        );
+      }
     }
   }
 

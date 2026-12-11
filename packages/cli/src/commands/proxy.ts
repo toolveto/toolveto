@@ -16,6 +16,7 @@ export interface ProxyOptions {
   apiUrl?: string;
   licenseKey?: string;
   repo?: string;
+  passEnv?: string;
 }
 
 function isOperatorConfiguredLoopback(urlStr: string): boolean {
@@ -54,9 +55,18 @@ export async function proxyCommand(
       licenseKey: options.licenseKey,
     });
 
+    const passEnvKeys =
+      typeof options.passEnv === 'string'
+        ? options.passEnv
+            .split(',')
+            .map((k) => k.trim())
+            .filter(Boolean)
+        : undefined;
+
     const handle = await startStdioShieldProxy({
       command: childCommand,
       args: childArgs,
+      passEnvKeys,
       serverName: options.server,
       upstreamUrl,
       tokenBudget,

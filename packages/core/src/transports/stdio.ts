@@ -64,7 +64,7 @@ export class StdioMcpClient implements McpClient {
       const safeEnvKeys = [
         'PATH', 'HOME', 'TMPDIR', 'USER', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM',
         'SHELL', 'SYSTEMROOT', 'WINDIR', 'NODE_ENV', 'LOCALAPPDATA', 'APPDATA',
-        'VIRTUAL_ENV', 'PYTHONPATH', 'CONDA_PREFIX', 'UV_CACHE_DIR',
+        'VIRTUAL_ENV', 'CONDA_PREFIX', 'UV_CACHE_DIR',
       ];
       const sanitizedEnv: Record<string, string> = {};
       for (const k of safeEnvKeys) {
