@@ -13,6 +13,7 @@ import { extractSourceContextFromDir } from './static-extractors.js';
 import { isOpenApiDocument, extractToolsFromOpenApi, parseOpenApiYaml } from './adapters/openapi.js';
 import { isA2aAgentCard, extractToolsFromA2aAgentCard } from './adapters/a2a.js';
 import { extractPythonAgentSdkTools, extractTsAgentSdkTools } from './adapters/agent-sdk.js';
+import { extractWebMcpToolsFromSource } from './adapters/webmcp.js';
 
 export interface DiscoverToolsOptions {
   timeoutMs?: number;
@@ -336,6 +337,20 @@ export function extractToolsStaticallyFromDir(dirPath: string): McpToolDefinitio
               } catch {
                 // Ignore unreadable Go source file
               }
+            } else if (
+              entry.isFile() &&
+              /\.(?:html?|jsx|vue|svelte)$/i.test(entry.name)
+            ) {
+              try {
+                const content = fs.readFileSync(realFull, 'utf-8');
+                for (const tool of extractWebMcpToolsFromSource(content, realFull)) {
+                  if (!byName.has(tool.name)) {
+                    byName.set(tool.name, tool);
+                  }
+                }
+              } catch {
+                // Ignore unreadable HTML/WebMCP template file
+              }
             }
           }
         };
@@ -350,28 +365,38 @@ export function extractToolsStaticallyFromDir(dirPath: string): McpToolDefinitio
         } catch {
           // Ignore unreadable Go file
         }
+      } else if (lstat.isFile() && /\.(?:html?|jsx|vue|svelte)$/i.test(dirPath)) {
+        try {
+          const realFile = fs.realpathSync(dirPath);
+          const content = fs.readFileSync(realFile, 'utf-8');
+          for (const tool of extractWebMcpToolsFromSource(content, realFile)) {
+            byName.set(tool.name, tool);
+          }
+        } catch {
+          // Ignore unreadable WebMCP file
+        }
       }
     }
   }
 
   const sourceCtx = extractSourceContextFromDir(dirPath);
-  for (const extraTool of sourceCtx.tools) {
-    if (!byName.has(extraTool.name)) {
-      byName.set(extraTool.name, extraTool);
-    }
-  }
-  // Protocol-agnostic non-MCP Agent SDK tool extraction (OpenAI Agents SDK, LangChain/LangGraph, CrewAI, PydanticAI, Vercel AI SDK)
+  // Protocol-agnostic WebMCP & non-MCP Agent SDK extraction first (more specific than generic registerTool regexes)
   for (const sf of sourceCtx.sourceFiles) {
     const sdkTools =
       sf.language === 'python'
         ? extractPythonAgentSdkTools(sf.content, sf.path)
         : sf.language === 'typescript' || sf.language === 'javascript'
-          ? extractTsAgentSdkTools(sf.content, sf.path)
+          ? [...extractWebMcpToolsFromSource(sf.content, sf.path), ...extractTsAgentSdkTools(sf.content, sf.path)]
           : [];
     for (const sdkTool of sdkTools) {
       if (!byName.has(sdkTool.name)) {
         byName.set(sdkTool.name, sdkTool);
       }
+    }
+  }
+  for (const extraTool of sourceCtx.tools) {
+    if (!byName.has(extraTool.name)) {
+      byName.set(extraTool.name, extraTool);
     }
   }
 
@@ -528,10 +553,15 @@ export async function discoverToolsFromTarget(
             tools = extractToolsFromOpenApi(parsed);
           }
         }
-        // 2b. Direct Go/TypeScript/TSX source file (safe zero-exec static AST extraction)
+        // 2b. Direct Go/TypeScript/TSX/JSX/HTML/WebMCP source file (safe zero-exec static AST extraction)
         else if (
           stat.isFile() &&
-          (resolvedTarget.endsWith('.go') || resolvedTarget.endsWith('.ts') || resolvedTarget.endsWith('.tsx'))
+          (resolvedTarget.endsWith('.go') ||
+            resolvedTarget.endsWith('.ts') ||
+            resolvedTarget.endsWith('.tsx') ||
+            resolvedTarget.endsWith('.jsx') ||
+            resolvedTarget.endsWith('.html') ||
+            resolvedTarget.endsWith('.htm'))
         ) {
           tools = extractToolsStaticallyFromDir(resolvedTarget);
         }

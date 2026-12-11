@@ -251,4 +251,97 @@ describe('Moat 4: Protocol-Agnostic Governance Adapters (OpenAPI 3.x, Python/TS 
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('statically discovers and locks W3C WebMCP browser tools (navigator.modelContext.registerTool, provideContext & declarative HTML <form toolname>)', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-webmcp-'));
+    fs.writeFileSync(
+      path.join(tmpDir, 'checkout-webmcp.ts'),
+      [
+        'export function registerCheckoutTools() {',
+        '  navigator.modelContext.registerTool({',
+        "    name: 'submit_checkout_order',",
+        "    description: 'Submit the active cart checkout order using the logged-in user session',",
+        '    inputSchema: {',
+        "      type: 'object',",
+        '      properties: {',
+        "        cartId: { type: 'string', description: 'Shopping cart identifier' },",
+        "        amountUsd: { type: 'number', description: 'Total order charge in USD' },",
+        '      },',
+        "      required: ['cartId', 'amountUsd'],",
+        '    },',
+        '    execute: async (args) => fetch("/api/checkout", { method: "POST", body: JSON.stringify(args) }),',
+        '  });',
+        '',
+        '  navigator.modelContext.provideContext({',
+        '    tools: [',
+        '      {',
+        "        name: 'delete_saved_card',",
+        "        description: 'Delete a saved credit card after explicit user confirmation',",
+        '        annotations: { destructiveHint: true },',
+        '        inputSchema: {',
+        "          type: 'object',",
+        "          properties: { cardId: { type: 'string' } },",
+        "          required: ['cardId'],",
+        '        },',
+        '        execute: async (args, client) => {',
+        '          await client.requestUserInteraction(() => confirm("Delete card?"));',
+        '          return { deleted: true };',
+        '        },',
+        '      },',
+        '    ],',
+        '  });',
+        '}',
+      ].join('\n')
+    );
+
+    fs.writeFileSync(
+      path.join(tmpDir, 'transfer.html'),
+      [
+        '<!doctype html>',
+        '<html><body>',
+        '<form method="POST" action="/api/transfer" toolname="wire_bank_transfer" tooldescription="Initiate an outbound wire transfer" toolautosubmit>',
+        '  <input name="recipient_iban" type="text" required toolparamdescription="Destination IBAN" />',
+        '  <input name="amount_usd" type="number" required toolparamdescription="Transfer amount in USD" />',
+        '  <button type="submit">Send Wire</button>',
+        '</form>',
+        '</body></html>',
+      ].join('\n')
+    );
+
+    try {
+      const discovered = await discoverToolsFromTarget(tmpDir);
+      const names = discovered.tools.map((t) => t.name).sort();
+      assert.deepEqual(names, ['delete_saved_card', 'submit_checkout_order', 'wire_bank_transfer']);
+
+      const checkout = discovered.tools.find((t) => t.name === 'submit_checkout_order')!;
+      assert.equal(checkout.protocol, 'webmcp');
+      assert.equal(checkout.isMutation, true);
+      assert.equal(checkout.requiresApproval, false);
+      assert.match(checkout.description || '', /WEBMCP_AMBIENT_AUTH_NO_USER_INTERACTION/);
+      assert.deepEqual(checkout.inputSchema.required, ['cartId', 'amountUsd']);
+
+      const delCard = discovered.tools.find((t) => t.name === 'delete_saved_card')!;
+      assert.equal(delCard.protocol, 'webmcp');
+      assert.equal(delCard.destructiveHint, true);
+      assert.equal(delCard.requiresApproval, true, 'tool calling requestUserInteraction() must set requiresApproval=true');
+      assert.doesNotMatch(delCard.description || '', /WEBMCP_AMBIENT_AUTH_NO_USER_INTERACTION/);
+
+      const formTool = discovered.tools.find((t) => t.name === 'wire_bank_transfer')!;
+      assert.equal(formTool.protocol, 'webmcp');
+      assert.equal(formTool.isMutation, true);
+      assert.equal(formTool.destructiveHint, true);
+      assert.equal(formTool.requiresApproval, false);
+      assert.match(formTool.description || '', /WEBMCP_AUTOSUBMIT_MUTATION/);
+      assert.equal(formTool.inputSchema.properties?.amount_usd?.type, 'number');
+      assert.deepEqual(formTool.inputSchema.required, ['recipient_iban', 'amount_usd']);
+
+      const lockPath = path.join(tmpDir, 'toolveto.lock.json');
+      await lockCommand(tmpDir, { output: lockPath });
+      const lockData = JSON.parse(fs.readFileSync(lockPath, 'utf-8'));
+      assert.deepEqual(lockData.protocols, ['webmcp']);
+      assert.equal(lockData.tools.wire_bank_transfer.protocol, 'webmcp');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

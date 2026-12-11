@@ -75,10 +75,10 @@ export interface McpToolAnnotations {
 export interface McpSourceLocation {
   file: string;
   line: number;
-  language: 'typescript' | 'javascript' | 'python' | 'go' | 'json';
+  language: 'typescript' | 'javascript' | 'python' | 'go' | 'json' | 'html';
 }
 
-export type ToolProtocol = 'mcp' | 'openapi' | 'agent-sdk' | 'a2a';
+export type ToolProtocol = 'mcp' | 'webmcp' | 'openapi' | 'agent-sdk' | 'a2a';
 
 export interface McpToolDefinition {
   name: string;
