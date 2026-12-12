@@ -339,6 +339,13 @@ export interface PinnedUpstreamFetchOptions {
   maxResponseBytes?: number;
 }
 
+const MAX_PINNED_DNS_CACHE_ENTRIES = 2048;
+const pinnedDnsCache = new Map<string, { addresses: PinnedUpstreamAddress[]; expiresAt: number }>();
+
+export function clearPinnedDnsCache(): void {
+  pinnedDnsCache.clear();
+}
+
 export async function resolvePinnedUpstreamAddresses(
   hostname: string,
   allowLocal = false
@@ -363,6 +370,19 @@ export async function resolvePinnedUpstreamAddresses(
     return [{ address: cleanHost, family: literalIpFamily }];
   }
 
+  const rawTtl = process.env.TOOLVETO_DNS_CACHE_TTL_MS;
+  const cacheTtlMs = rawTtl !== undefined ? Math.max(0, Number(rawTtl) || 0) : 15_000;
+  const now = Date.now();
+  if (cacheTtlMs > 0) {
+    const cached = pinnedDnsCache.get(cleanHost);
+    if (cached && cached.expiresAt > now) {
+      return cached.addresses;
+    }
+    if (cached) {
+      pinnedDnsCache.delete(cleanHost);
+    }
+  }
+
   const records = await dns.promises.lookup(cleanHost, { all: true });
   if (!records || records.length === 0) {
     throw new Error(`[ToolVeto Gateway Security] SSRF DNS check failed: Unable to resolve host '${hostname}'.`);
@@ -377,6 +397,15 @@ export async function resolvePinnedUpstreamAddresses(
     }
     pinned.push({ address: record.address, family: record.family === 6 ? 6 : 4 });
   }
+
+  if (cacheTtlMs > 0) {
+    if (pinnedDnsCache.size >= MAX_PINNED_DNS_CACHE_ENTRIES) {
+      const oldestKey = pinnedDnsCache.keys().next().value;
+      if (oldestKey !== undefined) pinnedDnsCache.delete(oldestKey);
+    }
+    pinnedDnsCache.set(cleanHost, { addresses: pinned, expiresAt: now + cacheTtlMs });
+  }
+
   return pinned;
 }
 
@@ -1860,7 +1889,14 @@ export function createGatewayServer(config?: Partial<GatewayYamlConfig>): http.S
             }
             outHeaders['X-ToolVeto-Lockfile-Verified'] = verifyRes.valid ? 'true' : 'false';
             if (!verifyRes.valid) {
-              outHeaders['X-ToolVeto-Drifted-Tools'] = verifyRes.driftedTools.join(',');
+              const safeDriftedHeader = verifyRes.driftedTools
+                .map((toolName) => String(toolName || '').replace(/[\r\n\x00-\x1f\x7f]+/g, '').trim())
+                .filter(Boolean)
+                .join(',')
+                .slice(0, 1024);
+              if (safeDriftedHeader) {
+                outHeaders['X-ToolVeto-Drifted-Tools'] = safeDriftedHeader;
+              }
             }
             cloudSyncer.reportToolDefinitions(routeKey, toolsList);
 
