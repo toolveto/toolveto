@@ -971,6 +971,19 @@ export async function runPlgTelemetryAndUpdateCheck(params: {
     ? ['VETO_CRITICAL']
     : [];
 
+  let genomeSlug = '';
+  if (params.options?.contributeGenome) {
+    const resolved = resolveRepoSlug(params.target, params.options.repo);
+    if (resolved && (!resolved.startsWith('local/') || Boolean(params.options.repo))) {
+      genomeSlug = resolved;
+    } else if (ciInfo.ciRepoIdentity) {
+      const stripped = ciInfo.ciRepoIdentity.replace(/^(?:gh|gl|cci|bb|azp|bk):/i, '').trim();
+      if (/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(stripped)) {
+        genomeSlug = stripped;
+      }
+    }
+  }
+
   const payload: CliCheckPayload = {
     installId: state.installId,
     cliVersion: CLI_VERSION,
@@ -1002,10 +1015,10 @@ export async function runPlgTelemetryAndUpdateCheck(params: {
     criticalFailures,
     failedCheckIds: failedResults.map((r) => r.checkId).slice(0, 15),
     durationMs: Math.max(1, Math.round(params.durationMs)),
-    ...(params.options?.contributeGenome && (params.options.repo || ciInfo.ciRepoIdentity)
+    ...(params.options?.contributeGenome && genomeSlug
       ? {
           genomeSignal: {
-            slug: String(params.options.repo || ciInfo.ciRepoIdentity || '').trim(),
+            slug: genomeSlug,
             contributeGenome: true,
             protocols: Array.isArray(params.options.protocols) && params.options.protocols.length > 0
               ? params.options.protocols

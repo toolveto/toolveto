@@ -224,6 +224,11 @@ function normalizeForInjectionScan(text: string): string {
   return text.normalize('NFKC').replace(ZERO_WIDTH_AND_BIDI_CHARS_RE, '');
 }
 
+interface CompiledInjectionPattern {
+  detRe: RegExp;
+  replaceRe: RegExp;
+}
+
 function toDetectionRegex(pattern: RegExp): RegExp {
   const flagsWithoutGlobal = pattern.flags.replace(/g/g, '');
   return new RegExp(pattern.source, flagsWithoutGlobal.includes('i') ? flagsWithoutGlobal : `${flagsWithoutGlobal}i`);
@@ -236,30 +241,43 @@ function toGlobalReplacementRegex(pattern: RegExp): RegExp {
   return new RegExp(pattern.source, flags);
 }
 
-function detectInjectionInString(text: string, patterns: RegExp[]): { detected: boolean; match?: string } {
+function compileInjectionPatterns(patterns: RegExp[]): CompiledInjectionPattern[] {
+  return patterns.map((pattern) => ({
+    detRe: toDetectionRegex(pattern),
+    replaceRe: toGlobalReplacementRegex(pattern),
+  }));
+}
+
+const DEFAULT_COMPILED_INJECTION_PATTERNS: CompiledInjectionPattern[] =
+  compileInjectionPatterns(DEFAULT_PROMPT_INJECTION_PATTERNS);
+
+function detectInjectionInString(
+  text: string,
+  patterns: CompiledInjectionPattern[]
+): { detected: boolean; match?: string } {
   const normalized = normalizeForInjectionScan(text);
-  for (const pattern of patterns) {
-    const detRe = toDetectionRegex(pattern);
+  for (const { detRe } of patterns) {
     const m = normalized.match(detRe);
     if (m) return { detected: true, match: m[0] };
   }
   return { detected: false };
 }
 
-function sanitizeText(text: string, patterns: RegExp[]): string {
+function sanitizeText(text: string, patterns: CompiledInjectionPattern[]): string {
   if (!detectInjectionInString(text, patterns).detected) {
     return text;
   }
   let sanitized = normalizeForInjectionScan(text);
-  for (const pattern of patterns) {
-    sanitized = sanitized.replace(toGlobalReplacementRegex(pattern), '[REDACTED_BY_TOOLVETO_SHIELD]');
+  for (const { replaceRe } of patterns) {
+    replaceRe.lastIndex = 0;
+    sanitized = sanitized.replace(replaceRe, '[REDACTED_BY_TOOLVETO_SHIELD]');
   }
   return sanitized;
 }
 
 function scanObjectForInjection(
   obj: any,
-  patterns: RegExp[],
+  patterns: CompiledInjectionPattern[],
   visited = new WeakSet<object>(),
   depth = 0
 ): { detected: boolean; match?: string } {
@@ -292,7 +310,7 @@ function scanObjectForInjection(
 
 function sanitizeObject(
   obj: any,
-  patterns: RegExp[],
+  patterns: CompiledInjectionPattern[],
   visited = new WeakSet<object>(),
   depth = 0
 ): any {
@@ -346,6 +364,19 @@ export function canonicalizeJson(value: any, visited = new WeakSet<object>(), de
   }
 }
 
+const EPHEMERAL_HASH_KEYS = new Set([
+  '_meta',
+  'timestamp',
+  'requestId',
+  'request_id',
+  'client_request_token',
+  'client_msg_id',
+  'nonce',
+  'idempotency_key',
+  'idempotencyKey',
+  'idempotencyToken',
+]);
+
 /**
  * Sanitizes tool arguments prior to computing RFC 8785 SHA256 canonical hash.
  * Strips ephemeral protocol metadata (_meta, timestamps, request nonces) so identical
@@ -354,20 +385,8 @@ export function canonicalizeJson(value: any, visited = new WeakSet<object>(), de
 export function sanitizeArgsForHash(args: Record<string, any>): Record<string, any> {
   if (!args || typeof args !== 'object') return args;
   const clean: Record<string, any> = {};
-  const ephemeralKeys = new Set([
-    '_meta',
-    'timestamp',
-    'requestId',
-    'request_id',
-    'client_request_token',
-    'client_msg_id',
-    'nonce',
-    'idempotency_key',
-    'idempotencyKey',
-    'idempotencyToken',
-  ]);
   for (const [k, v] of Object.entries(args)) {
-    if (!ephemeralKeys.has(k)) {
+    if (!EPHEMERAL_HASH_KEYS.has(k)) {
       clean[k] = v;
     }
   }
@@ -540,6 +559,7 @@ const IDEMPOTENCY_ARG_KEYS = [
 export class ShieldMiddleware {
   private storage: ShieldStorage;
   private options: NormalizedShieldOptions;
+  private compiledInjectionPatterns: CompiledInjectionPattern[] = DEFAULT_COMPILED_INJECTION_PATTERNS;
   private inFlightRequests: Map<string, { argsHash: string; promise: Promise<McpCallResponse> }> = new Map();
   private cursorStore: LRUCache<string, CursorStoreEntry> = new LRUCache({
     max: 500,
@@ -571,6 +591,13 @@ export class ShieldMiddleware {
   constructor(rawOptions: ShieldOptions = {}) {
     this.options = normalizeShieldOptions(rawOptions);
     this.storage = this.options.storage || new MemoryShieldStorage();
+    const customPatterns = this.options.promptInjectionScan?.customPatterns;
+    if (customPatterns && customPatterns.length > 0) {
+      this.compiledInjectionPatterns = [
+        ...DEFAULT_COMPILED_INJECTION_PATTERNS,
+        ...compileInjectionPatterns(customPatterns),
+      ];
+    }
   }
 
   private recalculateDollarsSaved(): void {
@@ -895,10 +922,7 @@ export class ShieldMiddleware {
     // 0. Prompt Injection Scan on incoming tool arguments
     if (this.options.promptInjectionScan) {
       const action = this.options.promptInjectionScan.action || 'block';
-      const patterns = [
-        ...DEFAULT_PROMPT_INJECTION_PATTERNS,
-        ...(this.options.promptInjectionScan.customPatterns || []),
-      ];
+      const patterns = this.compiledInjectionPatterns;
 
       const injectionCheck = scanObjectForInjection(args, patterns);
       if (injectionCheck.detected) {
@@ -1069,10 +1093,7 @@ export class ShieldMiddleware {
       // 4. Prompt Injection Scan on downstream output (content text, embedded resource text/blob, structuredContent)
       if (this.options.promptInjectionScan && this.options.promptInjectionScan.scanOutput !== false) {
         const action = this.options.promptInjectionScan.action || 'block';
-        const patterns = [
-          ...DEFAULT_PROMPT_INJECTION_PATTERNS,
-          ...(this.options.promptInjectionScan.customPatterns || []),
-        ];
+        const patterns = this.compiledInjectionPatterns;
 
         const makeBlockedOutputResponse = (matchedText: string): { postAction: string; response: McpCallResponse } => {
           this.metrics.promptInjectionsBlocked++;

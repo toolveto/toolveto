@@ -991,6 +991,11 @@ function initHeroChaosCanvas() {
     observer.observe(canvas);
   }
 
+  const prefersReducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
   function animate() {
     if (isVisible) {
       ctx.clearRect(0, 0, width, height);
@@ -1013,7 +1018,7 @@ function initHeroChaosCanvas() {
       ctx.setLineDash([]);
 
       for (const p of particles) {
-        p.update();
+        if (!prefersReducedMotion) p.update();
         p.draw();
       }
 
@@ -1034,9 +1039,15 @@ function initHeroChaosCanvas() {
         ctx.globalAlpha = 1.0;
       }
     }
+    if (!prefersReducedMotion) {
+      requestAnimationFrame(animate);
+    }
+  }
+  if (prefersReducedMotion) {
+    animate();
+  } else {
     requestAnimationFrame(animate);
   }
-  requestAnimationFrame(animate);
 }
 
 // 8. Interactive Flight Deck & Collision Simulator
@@ -1211,11 +1222,19 @@ function initWaveformOscilloscope() {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
+  const prefersReducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
   let step = 0;
   let waveMode = "danger";
 
   window.setHudWaveformState = function(mode) {
     waveMode = mode;
+    if (prefersReducedMotion) {
+      drawWaveform();
+    }
   };
 
   function updateResolution() {
@@ -1278,11 +1297,17 @@ function initWaveformOscilloscope() {
     ctx.stroke();
     ctx.shadowBlur = 0;
 
-    step += (waveMode === "danger" ? 0.12 : (waveMode === "warning" ? 0.09 : 0.06));
-    requestAnimationFrame(drawWaveform);
+    if (!prefersReducedMotion) {
+      step += (waveMode === "danger" ? 0.12 : (waveMode === "warning" ? 0.09 : 0.06));
+      requestAnimationFrame(drawWaveform);
+    }
   }
 
-  requestAnimationFrame(drawWaveform);
+  if (prefersReducedMotion) {
+    drawWaveform();
+  } else {
+    requestAnimationFrame(drawWaveform);
+  }
 }
 
 // 10. Bento Mouse-Tracking Spotlight Effect

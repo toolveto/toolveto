@@ -553,7 +553,7 @@ export async function discoverToolsFromTarget(
             tools = extractToolsFromOpenApi(parsed);
           }
         }
-        // 2b. Direct Go/TypeScript/TSX/JSX/HTML/WebMCP source file (safe zero-exec static AST extraction)
+        // 2b. Direct Go/TypeScript/TSX/JSX/HTML/Vue/Svelte/WebMCP source file (safe zero-exec static AST extraction)
         else if (
           stat.isFile() &&
           (resolvedTarget.endsWith('.go') ||
@@ -561,7 +561,9 @@ export async function discoverToolsFromTarget(
             resolvedTarget.endsWith('.tsx') ||
             resolvedTarget.endsWith('.jsx') ||
             resolvedTarget.endsWith('.html') ||
-            resolvedTarget.endsWith('.htm'))
+            resolvedTarget.endsWith('.htm') ||
+            resolvedTarget.endsWith('.vue') ||
+            resolvedTarget.endsWith('.svelte'))
         ) {
           tools = extractToolsStaticallyFromDir(resolvedTarget);
         }
@@ -626,6 +628,8 @@ export async function discoverToolsFromTarget(
           const yamlCandidates = [
             path.join(resolvedTarget, 'openapi.yaml'),
             path.join(resolvedTarget, 'openapi.yml'),
+            path.join(resolvedTarget, 'swagger.yaml'),
+            path.join(resolvedTarget, 'swagger.yml'),
           ];
 
           for (const candidate of jsonCandidates) {

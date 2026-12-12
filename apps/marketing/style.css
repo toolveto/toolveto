@@ -276,7 +276,8 @@ code, pre {
   flex-shrink: 0;
 }
 
-.btn-github {
+.btn-github,
+.btn-signin {
   height: 38px;
   display: inline-flex;
   align-items: center;
@@ -294,7 +295,8 @@ code, pre {
   transition: all 0.2s ease;
 }
 
-.btn-github:hover {
+.btn-github:hover,
+.btn-signin:hover {
   border-color: var(--border-bright);
   color: var(--text-primary);
   background: rgba(255, 255, 255, 0.06);
@@ -2186,17 +2188,20 @@ code, pre {
 
 @media (max-width: 1060px) {
   .nav-links {
-    gap: 12px;
+    gap: 10px;
   }
-  .nav-links a:nth-child(4), /* Docs */
-  .nav-links a:nth-child(5) { /* Pricing */
-    display: none;
+  .nav-link {
+    font-size: 0.8rem;
   }
   .btn-github span {
     display: none;
   }
   .btn-github {
     padding: 0 10px;
+  }
+  .btn-signin {
+    padding: 0 10px;
+    font-size: 0.8rem;
   }
 }
 
