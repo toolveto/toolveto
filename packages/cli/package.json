@@ -46,6 +46,7 @@
   "files": [
     "dist",
     "!dist/**/__tests__/**",
+    "!dist/**/*.tsbuildinfo",
     "LICENSE",
     "README.md"
   ],
