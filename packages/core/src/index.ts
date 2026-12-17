@@ -1,4 +1,5 @@
 export * from './types.js';
+export * from './tool-hash.js';
 export * from './transports/interface.js';
 export * from './transports/stdio.js';
 export * from './transports/in-memory.js';

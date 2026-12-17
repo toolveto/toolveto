@@ -1,5 +1,5 @@
-import { createGatewayServer } from 'toolveto-gateway';
 import { startStdioShieldProxy } from '../stdio-proxy.js';
+import { loadOptionalGateway } from '../optional-runtime.js';
 import { notifyOnboardingStep, resolveCloudCredentials, resolveRepoSlug } from '../telemetry.js';
 
 export interface ProxyOptions {
@@ -114,6 +114,7 @@ export async function proxyCommand(
     licenseKey: cloudCreds.token,
   });
 
+  const { createGatewayServer } = await loadOptionalGateway();
   const server = createGatewayServer({
     port,
     tokenBudget,
