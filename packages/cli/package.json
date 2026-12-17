@@ -59,13 +59,25 @@
   },
   "dependencies": {
     "@toolveto/core": "workspace:*",
-    "@toolveto/shield": "workspace:*",
-    "commander": "^13.1.0",
-    "toolveto-gateway": "workspace:*"
+    "commander": "^13.1.0"
+  },
+  "peerDependencies": {
+    "@toolveto/shield": ">=0.2.0",
+    "toolveto-gateway": ">=0.2.0"
+  },
+  "peerDependenciesMeta": {
+    "@toolveto/shield": {
+      "optional": true
+    },
+    "toolveto-gateway": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@toolveto/shield": "workspace:*",
     "@types/node": "^22.13.1",
+    "toolveto-gateway": "workspace:*",
     "typescript": "^5.7.3"
   }
 }

@@ -7,8 +7,9 @@ import {
   McpToolDefinition,
   McpClient,
   SuiteSummary,
+  computeToolDefinitionHash,
+  canonicalizeJson,
 } from '@toolveto/core';
-import { computeToolDefinitionHash, canonicalizeJson } from '@toolveto/shield';
 import { discoverToolsFromTarget } from '../discovery.js';
 
 export interface EvidenceOptions {

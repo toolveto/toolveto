@@ -1,7 +1,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { analyzeToxicFlow, type McpToolDefinition } from '@toolveto/core';
-import { computeToolDefinitionHash } from '@toolveto/shield';
+import {
+  analyzeToxicFlow,
+  computeToolDefinitionHash,
+  type McpToolDefinition,
+} from '@toolveto/core';
 import { discoverToolsFromTarget } from '../discovery.js';
 import { notifyOnboardingStep } from '../telemetry.js';
 

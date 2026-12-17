@@ -4,7 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as readline from 'node:readline';
 import { Readable, Writable } from 'node:stream';
-import { ShieldMiddleware } from '@toolveto/shield';
+import type { ShieldMiddleware } from '@toolveto/shield';
 import {
   OrgCatalogPolicyClient,
   type OrgCatalogPolicyDocument,
@@ -12,13 +12,7 @@ import {
   extractRemoteOriginsFromMcpConfig,
   probeTlsPostQuantum,
 } from '@toolveto/core';
-import {
-  ALLOWED_CLIENT_NOTIFICATIONS,
-  CloudTelemetrySyncer,
-  loadLockfileHashesFromDisk,
-  MAX_JSONRPC_BATCH_SIZE,
-  parseGatewayUpstreamBody,
-} from 'toolveto-gateway';
+import { loadOptionalGateway, loadOptionalShield } from './optional-runtime.js';
 
 export interface StdioShieldProxyOptions {
   command?: string;
@@ -196,7 +190,10 @@ function resolveSavedCloudCredentials(): { apiUrl?: string; licenseKey?: string;
   return {};
 }
 
-function resolveDefaultLockfile(explicitPath?: string): Record<string, string> | undefined {
+function resolveDefaultLockfile(
+  loadLockfileHashesFromDisk: (lockfilePath: string) => Record<string, string> | undefined,
+  explicitPath?: string
+): Record<string, string> | undefined {
   if (explicitPath) {
     return loadLockfileHashesFromDisk(explicitPath);
   }
@@ -211,6 +208,17 @@ function resolveDefaultLockfile(explicitPath?: string): Record<string, string> |
 }
 
 export async function startStdioShieldProxy(options: StdioShieldProxyOptions): Promise<StdioProxyHandle> {
+  const [
+    { ShieldMiddleware },
+    {
+      ALLOWED_CLIENT_NOTIFICATIONS,
+      CloudTelemetrySyncer,
+      loadLockfileHashesFromDisk,
+      MAX_JSONRPC_BATCH_SIZE,
+      parseGatewayUpstreamBody,
+    },
+  ] = await Promise.all([loadOptionalShield(), loadOptionalGateway()]);
+
   const inputStream = options.inputStream || process.stdin;
   const outputStream = options.outputStream || process.stdout;
   const stderrStream = options.stderrStream || process.stderr;
@@ -276,7 +284,7 @@ export async function startStdioShieldProxy(options: StdioShieldProxyOptions): P
     }
   };
 
-  const lockfileHashes = resolveDefaultLockfile(options.lockfilePath);
+  const lockfileHashes = resolveDefaultLockfile(loadLockfileHashesFromDisk, options.lockfilePath);
   const middleware = new ShieldMiddleware({
     idempotency: true,
     tokenBudget,

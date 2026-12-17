@@ -1,8 +1,11 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
-import type { McpToolDefinition } from '@toolveto/core';
-import { computeToolDefinitionHash, canonicalizeJson } from '@toolveto/shield';
+import {
+  type McpToolDefinition,
+  computeToolDefinitionHash,
+  canonicalizeJson,
+} from '@toolveto/core';
 import { discoverToolsFromTarget } from '../discovery.js';
 import { resolveCloudCredentials, resolveRepoSlug, notifyOnboardingStep } from '../telemetry.js';
 

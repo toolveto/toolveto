@@ -47,22 +47,22 @@ importers:
       '@toolveto/core':
         specifier: workspace:*
         version: link:../core
-      '@toolveto/shield':
-        specifier: workspace:*
-        version: link:../shield
       commander:
         specifier: ^13.1.0
         version: 13.1.0
-      toolveto-gateway:
-        specifier: workspace:*
-        version: link:../gateway
     devDependencies:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
         version: 1.32.2(zod@4.6.7)
+      '@toolveto/shield':
+        specifier: workspace:*
+        version: link:../shield
       '@types/node':
         specifier: ^22.13.1
         version: 22.20.4
+      toolveto-gateway:
+        specifier: workspace:*
+        version: link:../gateway
       typescript:
         specifier: ^5.7.3
         version: 5.9.3
