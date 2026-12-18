@@ -97,14 +97,40 @@ export interface OrgCatalogAccessDecision {
 }
 
 function matchesGlob(pattern: string, candidate: string): boolean {
-  const parts = pattern.split('*').filter((seg) => seg.length > 0);
-  if (parts.length === 0) return true;
+  const parts = pattern.split('*');
+  if (parts.every((seg) => seg.length === 0)) return true;
+  const startsWild = pattern.startsWith('*');
+  const endsWild = pattern.endsWith('*');
+  const nonEmpty = parts.filter((seg) => seg.length > 0);
+  if (nonEmpty.length === 0) return true;
+
   let cursor = 0;
-  for (let i = 0; i < parts.length; i += 1) {
-    const idx = candidate.indexOf(parts[i], cursor);
-    if (idx === -1) return false;
-    cursor = idx + parts[i].length;
+  let startIdx = 0;
+  const endLimit = endsWild ? nonEmpty.length : nonEmpty.length - 1;
+
+  if (!startsWild) {
+    const first = nonEmpty[0]!;
+    if (!candidate.startsWith(first)) return false;
+    if (nonEmpty.length === 1 && !endsWild) {
+      return candidate === first;
+    }
+    cursor = first.length;
+    startIdx = 1;
   }
+
+  for (let i = startIdx; i < endLimit; i += 1) {
+    const seg = nonEmpty[i]!;
+    const idx = candidate.indexOf(seg, cursor);
+    if (idx === -1) return false;
+    cursor = idx + seg.length;
+  }
+
+  if (!endsWild) {
+    const last = nonEmpty[nonEmpty.length - 1]!;
+    const tailPos = candidate.length - last.length;
+    if (tailPos < cursor || !candidate.endsWith(last)) return false;
+  }
+
   return true;
 }
 

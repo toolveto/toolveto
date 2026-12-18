@@ -6,6 +6,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   computeCatalogPolicyDigest,
+  evaluateOrgCatalogAccess,
   loadMlDsa65,
   OrgCatalogPolicyClient,
   type OrgCatalogPolicyDocument,
@@ -353,5 +354,28 @@ describe('Phase 1 A+ Hardening — Compact ML-DSA-65 Catalog JWS, Policy File In
       requirePqc: true,
     });
     assert.equal(unknownKidRes.valid, false, 'Unknown kid signed by unpinned key must fail closed');
+  });
+
+  it('[RSI-R1] anchors glob patterns in evaluateOrgCatalogAccess so stripe/* cannot approve evil/not-stripe/pwn', () => {
+    const policy: OrgCatalogPolicyDocument = {
+      schemaVersion: 'toolveto-org-catalog/v1',
+      tenantId: 'cus_glob_strict',
+      generatedAt: 1790000000000,
+      graceWindowHours: 72,
+      entries: [{ serverPattern: 'stripe/*', status: 'APPROVED' }],
+    };
+
+    const legit = evaluateOrgCatalogAccess(policy, 'stripe/agent-toolkit');
+    assert.equal(legit.allowed, true, 'Legitimate prefix stripe/agent-toolkit must match stripe/*');
+    assert.equal(legit.status, 'APPROVED');
+    assert.equal(legit.matchedPattern, 'stripe/*');
+
+    const spoofedPrefix = evaluateOrgCatalogAccess(policy, 'evil/not-stripe/pwn');
+    assert.notEqual(spoofedPrefix.status, 'APPROVED', 'Prefix-spoofed evil/not-stripe/pwn must NOT match stripe/*');
+    assert.equal(spoofedPrefix.matchedPattern, undefined);
+
+    const spoofedExactPrefix = evaluateOrgCatalogAccess(policy, 'attacker/stripe/pwn');
+    assert.notEqual(spoofedExactPrefix.status, 'APPROVED', 'Leading-segment spoof attacker/stripe/pwn must NOT match stripe/*');
+    assert.equal(spoofedExactPrefix.matchedPattern, undefined);
   });
 });

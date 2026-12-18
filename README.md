@@ -6,11 +6,10 @@
   </p>
   <p align="center">
     <a href="https://toolveto.ai/index">Public MCP Trust Index</a> •
+    <a href="#the-problem">The Problem</a> •
     <a href="#quickstart">Quickstart</a> •
-    <a href="#why-toolveto">Why ToolVeto</a> •
-    <a href="#the-cli-gate-toolveto-check">CLI Gate</a> •
     <a href="#runtime-protection-toolvetoshield">Shield Runtime</a> •
-    <a href="#open-core-architecture">Architecture & Licensing</a>
+    <a href="#open-core-architecture--licensing">Architecture & Licensing</a>
   </p>
 </p>
 
@@ -178,11 +177,11 @@ ToolVeto operates on a **Two-Repository Topology** to guarantee frictionless ope
 
 ## Documentation
 
-- [Product Requirements Document (PRD v1.1)](docs/product/PRD-v1.1.md)
-- [System Architecture Document](docs/architecture/ARCHITECTURE.md)
-- [Scoring Rubric & Evaluation Spec](docs/spec/toolveto_scoring_rubric.md)
-- [Go-To-Market & Viral Benchmark Strategy](docs/gtm/GTM_VIRAL_STRATEGY.md)
-- [Patent Specifications & Defensive Publications](docs/patents/)
+- [Developer Documentation & Check Encyclopedia](https://toolveto.ai/docs)
+- [Security Architecture & Compliance Evidence](https://toolveto.ai/security)
+- [2026 State of MCP Safety Benchmark](https://toolveto.ai/state-of-mcp-2026)
+- [Licensing & BUSL-1.1 Boundary](./LICENSING.md)
+- [Security Disclosure Policy](./SECURITY.md)
 
 ---
 

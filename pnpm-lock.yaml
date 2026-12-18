@@ -72,9 +72,6 @@ importers:
       '@noble/post-quantum':
         specifier: ^0.7.1
         version: 0.7.1
-      zod:
-        specifier: '>=4.6.7'
-        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^22.13.1

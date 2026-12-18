@@ -201,7 +201,7 @@ jobs:
           UPTIME_PROBE_URL: ${{ vars.TOOLVETO_UPTIME_URL }}
           SLACK_WEBHOOK_CRITICAL: ${{ secrets.SLACK_WEBHOOK_CRITICAL }}
         run: |
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$UPTIME_PROBE_URL" || true)
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" --retry 2 --retry-delay 3 --max-time 10 "$UPTIME_PROBE_URL" || true)
           if [ -z "$STATUS" ]; then STATUS="000"; fi
           if [ "$STATUS" != "200" ]; then
             echo "::error::API Sentinel check failed for $UPTIME_PROBE_URL! Status: $STATUS"

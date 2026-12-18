@@ -48,4 +48,25 @@ describe('Pre-Release P0 Hardening: Shield Hot-Path Patterns & Sanitization', ()
     });
     assert.deepEqual(cleaned, { amount: 100, currency: 'USD' });
   });
+
+  it('blocks Object.prototype property names (toString/constructor/__proto__) when lockfileHashes is active', async () => {
+    const shield = new ShieldMiddleware({
+      lockfileHashes: {
+        create_payment: 'sha256:abcdef0123456789',
+      },
+    });
+    for (const protoName of ['toString', 'constructor', 'valueOf', '__proto__']) {
+      let called = false;
+      const res = await shield.intercept(
+        { method: 'tools/call', params: { name: protoName, arguments: {} } },
+        async () => {
+          called = true;
+          return { content: [{ type: 'text', text: 'should-not-run' }] };
+        }
+      );
+      assert.equal(called, false, `Unpinned prototype tool '${protoName}' must never invoke upstream`);
+      assert.equal(res.isError, true);
+      assert.equal(res._shield?.rugPullBlocked, true);
+    }
+  });
 });
