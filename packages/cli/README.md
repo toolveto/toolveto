@@ -3,7 +3,7 @@
 CLI tool for deterministic chaos testing and auto-remediation of Model Context Protocol (MCP) servers.
 
 ```bash
-# Run 45 deterministic Free OSS checks across 18 invariant families (<90s, $0, zero LLM)
+# Run 47 deterministic Free OSS checks across 19 invariant families (<90s, $0, zero LLM)
 npx toolveto check ./my-mcp-server
 npx toolveto doctor
 
