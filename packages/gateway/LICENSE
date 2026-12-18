@@ -2,7 +2,7 @@ Business Source License 1.1
 
 Parameters
 
-Licensor: ToolVeto, Inc.
+Licensor: Applied Verity LLC (d/b/a ToolVeto)
 Licensed Work: ToolVeto Gateway (toolveto-gateway)
 Change Date: Four (4) years from the date of release of the applicable version.
 Change License: Apache License, Version 2.0 (as published by the Apache Software Foundation).
@@ -25,4 +25,4 @@ You may run the Licensed Work in production for internal business purposes,
 including proxying, securing, and testing Model Context Protocol (MCP) servers
 utilized by your organization, provided that you do NOT offer the Licensed
 Work as a hosted, managed, or serverless service to third parties in competition
-with commercial offerings of ToolVeto, Inc.
+with commercial offerings of Applied Verity LLC (d/b/a ToolVeto).

@@ -6,7 +6,7 @@
   <title>Developer Documentation — ToolVeto MCP Reliability &amp; Chaos Platform</title>
   <meta name="description" content="Complete developer documentation for ToolVeto: CLI commands, 5-dimensional chaos testing battery, Runtime Shield airbag, GitHub Actions CI gate, and AIUC-1 evidence packets.">
   <meta name="keywords" content="Model Context Protocol documentation, MCP testing docs, MCP CLI quickstart, ToolVeto documentation, agent idempotency testing, AI agent security gate, MCP shield middleware, AIUC-1 compliance, chaos testing agents">
-  <meta name="author" content="ToolVeto Inc.">
+  <meta name="author" content="Applied Verity LLC (d/b/a ToolVeto)">
   <meta name="robots" content="index, follow">
   <meta name="theme-color" content="#020d1f">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
@@ -153,7 +153,7 @@ npx toolveto@latest fix ./src/mcp-server.ts --apply</div>
 
       <section data-doc-section id="core-concepts">
         <h2>The 5 Behavioral Dimensions</h2>
-        <p>ToolVeto evaluates MCP servers against <strong>45 Free deterministic checks across 18 invariant families</strong> (41 <code>toolveto check</code> D1–D5 rules + 4 <code>toolveto doctor</code> IDE supply-chain checks; expanding to <strong>65 total checks</strong> with Cloud SAST, Sealed Corpus &amp; Fleet Governance), targeting the exact failure modes discovered in production agent operations:</p>
+        <p>ToolVeto evaluates MCP servers against <strong>47 Free deterministic checks across 19 invariant families</strong> (43 <code>toolveto check</code> D1–D5 rules + 4 <code>toolveto doctor</code> IDE supply-chain checks; expanding to <strong>54 total checks</strong> with Cloud SAST &amp; Fleet Governance plus the Sealed Corpus battery), targeting the exact failure modes discovered in production agent operations:</p>
 
         <h3 id="d1-idempotency"><span class="check-badge badge-d1">D1</span> Idempotency &amp; Concurrency (Weight: 35%)</h3>
         <p>When an LLM agent times out or receives a transient network error, it immediately replays the tool call. Without explicit idempotency keys and atomic backend deduplication, this leads to double-charges and duplicated database records.</p>
@@ -297,7 +297,7 @@ TOOLVETO_SIGNING_SECRET="$(openssl rand -base64 32)" npx toolveto evidence ./src
       </div>
 
       <div class="footer-bottom">
-        <div>&copy; 2026 ToolVeto Inc. Open-source licenses: MIT CLI &amp; Core &middot; Apache 2.0 Shield.</div>
+        <div>&copy; 2026 Applied Verity LLC (d/b/a ToolVeto). Open-source licenses: MIT CLI &amp; Core &middot; BUSL-1.1 Shield &amp; Gateway.</div>
         <div>Built for the Model Context Protocol ecosystem.</div>
       </div>
     </div>
