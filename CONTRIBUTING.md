@@ -8,7 +8,7 @@ ToolVeto is dedicated to making Model Context Protocol (MCP) servers reliable, s
 
 - `packages/core`: The deterministic check engine, schema validators, and remediation generator (MIT).
 - `packages/cli`: The `toolveto` command-line interface (MIT).
-- `packages/shield`: The `@toolveto/shield` runtime deduplication and loop-breaker middleware (Apache 2.0).
+- `packages/shield`: The `@toolveto/shield` runtime deduplication and loop-breaker middleware (BUSL-1.1).
 - `packages/gateway`: The standalone proxy gateway binary (BSL 1.1).
 - `benchmarks/overhead`: Transparent latency and throughput benchmark test suite (MIT).
 - `corpus/published`: Base 40% fuzzing and idempotency test fixtures (CC-BY 4.0).

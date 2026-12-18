@@ -278,7 +278,7 @@ export function generateWeaveProofGenomeManifest(tools: McpToolDefinition[]): st
   const manifest = {
     schemaVersion: 'weaveproof-genome/v1',
     protocolTarget: 'MCP-2026-07-28-Stateless-Core',
-    exportedBy: '@toolveto/cli',
+    exportedBy: 'toolveto',
     exportedAt: new Date().toISOString(),
     portfolioHandoff: {
       ciGatekeeper: 'ToolVeto (D1-D5 Pre-Merge & IDE Config Certification)',
@@ -451,7 +451,7 @@ export function generateNvidiaOpenShellPolicy(tools: McpToolDefinition[]): strin
   lines.push('');
   lines.push('x_toolveto_governance:');
   lines.push('  schema_version: "toolveto-openshell/v1"');
-  lines.push('  exported_by: "@toolveto/cli"');
+  lines.push('  exported_by: "toolveto"');
   lines.push(`  lethal_trifecta_detected: ${toxicAnalysis.lethalTrifectaDetected ? 'true' : 'false'}`);
   lines.push(`  risk_level: ${yamlQuoted(toxicAnalysis.riskLevel)}`);
   lines.push('  default_max_response_tokens: 4000');

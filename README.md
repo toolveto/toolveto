@@ -154,7 +154,7 @@ ToolVeto operates on a **Two-Repository Topology** to guarantee frictionless ope
    │  (GitHub: toolveto/toolveto)        │     │  (GitHub: toolveto/toolveto-cloud)  │
    │                                         │     │                                         │
    │  🎯 Purpose: Dev adoption, CLI, Shield  │     │  🎯 Purpose: SaaS, Fleet, Secret Moat   │
-   │  📜 Licenses: MIT, Apache 2.0, BSL 1.1  │     │  📜 License: Proprietary (All Rights)   │
+   │  📜 Licenses: MIT, BUSL-1.1  │     │  📜 License: Proprietary (All Rights)   │
    ├─────────────────────────────────────────┤     ├─────────────────────────────────────────┤
    │  packages/core        (MIT)             │     │  apps/web (Next.js SaaS Dashboard)      │
    │  packages/cli         (MIT)             │     │  apps/api (Control Plane & Billing)     │

@@ -1,6 +1,6 @@
 name: 'ToolVeto MCP Security, Chaos & SARIF Gate'
 description: 'Deterministic Chaos Testing, GitHub Code Scanning SARIF 2.1.0, Sticky PR Bot & Rug-Pull Lockfile Gate for MCP Servers'
-author: 'ToolVeto Inc.'
+author: 'Applied Verity LLC (d/b/a ToolVeto)'
 branding:
   icon: 'shield'
   color: 'red'
