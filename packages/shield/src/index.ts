@@ -647,7 +647,7 @@ export class ShieldMiddleware {
     for (const tool of tools) {
       const name = tool.name;
       if (!name) continue;
-      const expected = hashes[name];
+      const expected = Object.prototype.hasOwnProperty.call(hashes, name) ? hashes[name] : undefined;
       const actual = computeToolDefinitionHash(tool);
       if (!expected || expected !== actual) {
         drifted.push(name);
@@ -722,7 +722,9 @@ export class ShieldMiddleware {
 
     // -1. Rug-Pull Lockfile & notifications/tools/list_changed protection
     if (this.options.lockfileHashes && toolName) {
-      if (this.rugPulledTools.has(toolName) || this.listChangedUnverified || !this.options.lockfileHashes[toolName]) {
+      const hasPinnedHash = Object.prototype.hasOwnProperty.call(this.options.lockfileHashes, toolName)
+        && Boolean(this.options.lockfileHashes[toolName]);
+      if (this.rugPulledTools.has(toolName) || this.listChangedUnverified || !hasPinnedHash) {
         const res: McpCallResponse = {
           isError: true,
           content: [

@@ -413,6 +413,12 @@ export async function startStdioShieldProxy(options: StdioShieldProxyOptions): P
       }
       return new Promise((resolve, reject) => {
         const reqId = rpcMsg.id;
+        const existingPending = pendingUpstreamRequests.get(reqId);
+        if (existingPending) {
+          clearTimeout(existingPending.timer);
+          pendingUpstreamRequests.delete(reqId);
+          existingPending.reject(new Error(`Superseded duplicate in-flight JSON-RPC request id '${String(reqId)}'`));
+        }
         const timer = setTimeout(() => {
           pendingUpstreamRequests.delete(reqId);
           reject(new Error(`Upstream stdio request '${String(rpcMsg.method)}' timed out after ${timeoutMs}ms`));
@@ -461,7 +467,40 @@ export async function startStdioShieldProxy(options: StdioShieldProxyOptions): P
       return undefined;
     }
 
-    const rawText = await res.text();
+    const MAX_UPSTREAM_HTTP_BYTES = 4 * 1024 * 1024;
+    const contentLenHeader = Number(res.headers.get('content-length') || 0);
+    if (Number.isFinite(contentLenHeader) && contentLenHeader > MAX_UPSTREAM_HTTP_BYTES) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`Upstream HTTP response exceeds ${MAX_UPSTREAM_HTTP_BYTES} byte safety cap`);
+    }
+    let rawText = '';
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            totalBytes += value.byteLength;
+            if (totalBytes > MAX_UPSTREAM_HTTP_BYTES) {
+              await reader.cancel().catch(() => {});
+              throw new Error(`Upstream HTTP response exceeds ${MAX_UPSTREAM_HTTP_BYTES} byte safety cap`);
+            }
+            chunks.push(value);
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      rawText = Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString('utf8');
+    } else {
+      rawText = await res.text();
+      if (Buffer.byteLength(rawText, 'utf8') > MAX_UPSTREAM_HTTP_BYTES) {
+        throw new Error(`Upstream HTTP response exceeds ${MAX_UPSTREAM_HTTP_BYTES} byte safety cap`);
+      }
+    }
     if (!res.ok && !rawText.trim()) {
       throw new Error(`HTTP ${res.status}: ${res.statusText}`);
     }

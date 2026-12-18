@@ -141,13 +141,17 @@ jobs:
           PACK_DIR="${{ steps.pack.outputs.pack_dir }}"
           PACKAGES=("packages/core" "packages/shield" "packages/gateway" "packages/cli")
 
-          if [ "$IS_DRY_RUN" = "true" ] || [ -z "${NPM_TOKEN:-}" ]; then
-            echo "🔍 Running in dry-run mode (IS_DRY_RUN=$IS_DRY_RUN, NPM_TOKEN_SET=$([ -n "${NPM_TOKEN:-}" ] && echo yes || echo no))"
+          if [ "$IS_DRY_RUN" = "true" ]; then
+            echo "🔍 Running in dry-run mode (IS_DRY_RUN=$IS_DRY_RUN)"
             for tarball in "$PACK_DIR"/*.tgz; do
               echo "📦 Dry-run validating $tarball ..."
               npm publish "$tarball" --dry-run --access public
             done
           else
+            if [ -z "${NPM_TOKEN:-}" ]; then
+              echo "::error::NPM_TOKEN is unset on a live release. Refusing to silently skip npm publish."
+              exit 1
+            fi
             echo "🚀 Publishing @toolveto/core, @toolveto/shield, toolveto-gateway, and toolveto with provenance..."
             for pkg_dir in "${PACKAGES[@]}"; do
               echo "📦 Publishing $pkg_dir ..."

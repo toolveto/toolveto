@@ -129,10 +129,11 @@ runs:
           BASE_ARGS+=("--with-llm")
         fi
 
+        CLI_VERSION="$(node -p "require('$ACTION_PATH/packages/cli/package.json').version" 2>/dev/null || echo '0.2.0')"
         if [ -f "$ACTION_PATH/packages/cli/dist/bin/toolveto.js" ]; then
           CLI_CMD=("node" "$ACTION_PATH/packages/cli/dist/bin/toolveto.js")
-        elif npm view toolveto@0.2.0 version >/dev/null 2>&1; then
-          CLI_CMD=("npx" "--yes" "toolveto@0.2.0")
+        elif npm view "toolveto@${CLI_VERSION}" version >/dev/null 2>&1; then
+          CLI_CMD=("npx" "--yes" "toolveto@${CLI_VERSION}")
         else
           echo "🔧 Building ToolVeto CLI from checked-out GitHub Action source..." >&2
           (

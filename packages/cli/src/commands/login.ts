@@ -32,6 +32,7 @@ export async function loginCommand(tokenArg?: string, options: LoginOptions = {}
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token }),
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!res.ok) {

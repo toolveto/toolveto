@@ -94,6 +94,7 @@ async function runCloudBaselineSync(
       method: 'POST',
       headers,
       body: JSON.stringify({ repo, tools }),
+      signal: AbortSignal.timeout(15_000),
     });
     const body = (await res.json().catch(() => ({}))) as Record<string, any>;
     if (!res.ok || !body.approved) {
@@ -109,6 +110,7 @@ async function runCloudBaselineSync(
     method: 'POST',
     headers,
     body: JSON.stringify({ repo, tools }),
+    signal: AbortSignal.timeout(15_000),
   });
   const body = (await res.json().catch(() => ({}))) as Record<string, any>;
   if (!res.ok) {
