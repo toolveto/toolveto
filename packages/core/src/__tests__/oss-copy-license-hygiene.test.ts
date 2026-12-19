@@ -108,7 +108,7 @@ describe('RSI Regression Lock-In: OSS Copy, Legal Entity, BUSL-1.1 License & WCA
 
     for (const [rel, expected] of Object.entries(expectedLicenses)) {
       const full = path.join(REPO_ROOT, rel);
-      if (!fs.existsSync(full)) continue;
+      assert.equal(fs.existsSync(full), true, `Required package manifest missing: ${rel}`);
       const pkg = JSON.parse(fs.readFileSync(full, 'utf8'));
       assert.equal(pkg.license, expected, `${rel} must declare license "${expected}", found "${pkg.license}"`);
     }
@@ -123,10 +123,25 @@ describe('RSI Regression Lock-In: OSS Copy, Legal Entity, BUSL-1.1 License & WCA
     ];
     for (const rel of licenseFiles) {
       const full = path.join(REPO_ROOT, rel);
-      if (!fs.existsSync(full)) continue;
+      assert.equal(fs.existsSync(full), true, `Required license file missing: ${rel}`);
       const text = fs.readFileSync(full, 'utf8');
       assert.match(text, /Applied Verity LLC/, `${rel} must name Applied Verity LLC`);
     }
+  });
+
+  it('guards action.yml and check.ts against destructive mutations on live HTTP targets, and guards gateway against unhandled rejection crashes & telemetry bursts', () => {
+    const actionSrc = fs.readFileSync(path.join(REPO_ROOT, 'action.yml'), 'utf8');
+    assert.match(actionSrc, /http:\/\/\*\|https:\/\/\*/, 'action.yml must suppress --ephemeral-mock when target is a live HTTP(S) URL');
+
+    const checkSrc = fs.readFileSync(path.join(REPO_ROOT, 'packages/cli/src/commands/check.ts'), 'utf8');
+    assert.match(checkSrc, /let usingEphemeralMock = false/, 'check.ts must only authorize destructive mode when ephemeral mock client was actually created');
+    assert.match(checkSrc, /usingEphemeralMock && client/, 'check.ts must gate evaluateServer(..., destructiveAuthorization: true) on usingEphemeralMock');
+
+    const gwSrc = fs.readFileSync(path.join(REPO_ROOT, 'packages/gateway/src/index.ts'), 'utf8');
+    assert.match(gwSrc, /MAX_SPAN_QUEUE\s*=\s*\d+/, 'gateway CloudTelemetrySyncer must cap spanQueue size');
+    assert.match(gwSrc, /MAX_CONCURRENT_FLUSHES\s*=\s*\d+/, 'gateway CloudTelemetrySyncer must cap concurrent outbound flushes');
+    assert.match(gwSrc, /if\s*\(!res\.headersSent\)/, 'gateway error handler must check !res.headersSent before res.writeHead');
+    assert.match(gwSrc, /gateway_request_unhandled_error/, 'gateway HTTP handler must attach .catch() to prevent unhandledRejection process crashes');
   });
 
   it('blocks unguarded outline: none / outline: 0 focus suppression in apps/marketing CSS/HTML', () => {

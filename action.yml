@@ -123,7 +123,14 @@ runs:
           BASE_ARGS+=("--no-fail-on-veto")
         fi
         if [ -z "$INPUT_SERVER_URL" ] && [ "$INPUT_EPHEMERAL_MOCK" = "true" ]; then
-          BASE_ARGS+=("--ephemeral-mock")
+          case "$TARGET" in
+            http://*|https://*)
+              echo "ℹ️ Live HTTP target detected ($TARGET); disabling --ephemeral-mock to prevent destructive mutations."
+              ;;
+            *)
+              BASE_ARGS+=("--ephemeral-mock")
+              ;;
+          esac
         fi
         if [ "$INPUT_WITH_LLM" = "true" ]; then
           BASE_ARGS+=("--with-llm")
