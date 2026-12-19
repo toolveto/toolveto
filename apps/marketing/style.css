@@ -932,7 +932,6 @@ code, pre {
   font-size: 0.85rem;
   line-height: 1.5;
   resize: vertical;
-  outline: none;
 }
 
 .pg-actions {
@@ -1248,7 +1247,6 @@ code, pre {
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   font-size: 0.875rem;
-  outline: none;
   transition: border-color 0.2s ease;
 }
 
@@ -2656,7 +2654,6 @@ code, pre {
   height: 8px;
   background: rgba(255, 255, 255, 0.12);
   border-radius: 4px;
-  outline: none;
 }
 
 .roi-slider::-webkit-slider-thumb {
