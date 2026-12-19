@@ -154,7 +154,13 @@ jobs:
             fi
             echo "🚀 Publishing @toolveto/core, @toolveto/shield, toolveto-gateway, and toolveto with provenance..."
             for pkg_dir in "${PACKAGES[@]}"; do
-              echo "📦 Publishing $pkg_dir ..."
+              PKG_NAME="$(node -p "require('./${pkg_dir}/package.json').name")"
+              PKG_VER="$(node -p "require('./${pkg_dir}/package.json').version")"
+              if npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
+                echo "⏭️ Skipping ${PKG_NAME}@${PKG_VER} (already published on npm)"
+                continue
+              fi
+              echo "📦 Publishing ${PKG_NAME}@${PKG_VER} from $pkg_dir ..."
               (cd "$pkg_dir" && pnpm publish --access public --provenance --no-git-checks)
             done
           fi

@@ -618,6 +618,8 @@ export class CloudTelemetrySyncer {
   private repo: string;
   private syncTraces: boolean;
   private syncDrift: boolean;
+  private static readonly MAX_SPAN_QUEUE = 2000;
+  private static readonly MAX_CONCURRENT_FLUSHES = 2;
   private spanQueue: Array<Record<string, any>> = [];
   private inFlight: Set<Promise<void>> = new Set();
   private flushTimer: NodeJS.Timeout | null = null;
@@ -641,6 +643,9 @@ export class CloudTelemetrySyncer {
     for (const [k, v] of Object.entries(span.attributes || {})) {
       scrubbedAttrs[k] = typeof v === 'string' ? scrubTelemetryString(v) : v;
     }
+    if (this.spanQueue.length >= CloudTelemetrySyncer.MAX_SPAN_QUEUE) {
+      this.spanQueue.splice(0, this.spanQueue.length - CloudTelemetrySyncer.MAX_SPAN_QUEUE + 1);
+    }
     this.spanQueue.push({
       traceId: span.traceId,
       spanId: span.spanId,
@@ -655,7 +660,7 @@ export class CloudTelemetrySyncer {
       attributes: scrubbedAttrs,
       timestamp: Date.now(),
     });
-    if (this.spanQueue.length >= 10) {
+    if (this.spanQueue.length >= 10 && this.inFlight.size < CloudTelemetrySyncer.MAX_CONCURRENT_FLUSHES) {
       void this.flush();
     } else if (!this.flushTimer) {
       // Micro-batch flush within 25ms without blocking hot path or deadlocking inFlight
@@ -706,7 +711,7 @@ export class CloudTelemetrySyncer {
       this.flushTimer = null;
     }
     if (!this.isEnabled()) return;
-    while (this.spanQueue.length > 0) {
+    while (this.spanQueue.length > 0 && this.inFlight.size < CloudTelemetrySyncer.MAX_CONCURRENT_FLUSHES) {
       const batch = this.spanQueue.splice(0, 100);
       const p = pinnedUpstreamFetch(`${this.apiUrl}/api/v1/traces/ingest`, {
         method: 'POST',
@@ -2031,14 +2036,30 @@ export function createGatewayServer(config?: Partial<GatewayYamlConfig>): http.S
           process.env.NODE_ENV === 'production' && !msg.startsWith('[ToolVeto Gateway')
             ? 'Internal gateway error'
             : sanitizeReflectedText(msg, 300);
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32603, message: safeMsg } }));
+        if (!res.headersSent) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+        }
+        if (!res.writableEnded) {
+          res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32603, message: safeMsg } }));
+        }
       }
       return;
     }
 
-    res.writeHead(404, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Endpoint not found' }));
+    if (!res.headersSent) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Endpoint not found' }));
+    }
+    }).catch((err: unknown) => {
+      logGatewayJson('error', 'gateway_request_unhandled_error', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+      }
+      if (!res.writableEnded) {
+        res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal gateway error' } }));
+      }
     });
   });
 

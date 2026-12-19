@@ -496,14 +496,16 @@ export async function checkCommand(
       return undefined;
     }
 
+    let usingEphemeralMock = false;
     if (options.ephemeralMock && !client) {
       client = createEphemeralMockClient(tools);
+      usingEphemeralMock = true;
     }
 
     const checkStartMs = Date.now();
     const localTargetDir = cleanTarget && !cleanTarget.startsWith('http') ? cleanTarget : '.';
     const summary =
-      options.ephemeralMock && client
+      usingEphemeralMock && client
         ? await evaluateServer(client, {
             mode: 'full',
             target: targetDisplay,
