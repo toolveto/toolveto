@@ -66,7 +66,7 @@ export const SOC2_AI_CONTROL_MAP: Record<string, ComplianceControlDefinition> = 
     title: 'Malicious Tool Prevention, Schema Rug-Pull Pinning & Shadow AI Control',
     description:
       'Verifies SHA-256 manifest pinning (toolveto.lock.json), rug-pull/shadowing detection, and supply-chain pinning against floating @latest packages.',
-    checks: ['TC-SEC-002', 'TC-SEC-003', 'TC-PROV-001', 'TC-TOOL-POISON-001', 'TC-SHADOW-001'],
+    checks: ['TC-SEC-002', 'TC-SEC-003', 'TC-PROV-001'],
   },
   'SOC2-CC8.1': {
     id: 'SOC2-CC8.1',
@@ -79,11 +79,16 @@ export const SOC2_AI_CONTROL_MAP: Record<string, ComplianceControlDefinition> = 
       'TC-SCHEMA-001',
       'TC-SCHEMA-002',
       'TC-SCHEMA-003',
+      'TC-SCHEMA-004',
+      'TC-SCHEMA-005',
       'TC-FUZZ-001',
+      'TC-FUZZ-002',
       'TC-FUZZ-WIRE-001',
       'TC-ANNOTATION-001',
+      'TC-ANNOTATION-002',
       'TC-PROV-001',
-      'TC-OUT-001',
+      'TC-OUTPUT-001',
+      'TC-OUTPUT-002',
     ],
   },
   'SOC2-CC9.2': {
@@ -102,7 +107,7 @@ export const SOC2_AI_CONTROL_MAP: Record<string, ComplianceControlDefinition> = 
     title: 'Processing Integrity — Deterministic Input Bounds & Error Feedback',
     description:
       'Verifies strict JSON Schema constraints, malformed envelope handling, and actionable error recovery for probabilistic LLM tool calls.',
-    checks: ['TC-SCHEMA-001', 'TC-SCHEMA-002', 'TC-SCHEMA-003', 'TC-ERR-001', 'TC-FUZZ-001', 'TC-FUZZ-WIRE-001'],
+    checks: ['TC-SCHEMA-001', 'TC-SCHEMA-002', 'TC-SCHEMA-003', 'TC-SCHEMA-004', 'TC-SCHEMA-005', 'TC-ERR-001', 'TC-FUZZ-001', 'TC-FUZZ-002', 'TC-FUZZ-WIRE-001'],
   },
   'SOC2-PI1.3': {
     id: 'SOC2-PI1.3',
@@ -131,7 +136,7 @@ export const SOC2_AI_CONTROL_MAP: Record<string, ComplianceControlDefinition> = 
     title: 'Processing Integrity — Read-Before-Write Pairing, Dry-Run & Human Override',
     description:
       'Verifies destructive/financial tools expose preview/dry-run or explicit human approval contracts (TC-HITL-001) and read-before-write pairing.',
-    checks: ['TC-PAIR-001', 'TC-DRYRUN-001', 'TC-HITL-001', 'TC-OUT-001'],
+    checks: ['TC-PAIR-001', 'TC-DRYRUN-001', 'TC-HITL-001', 'TC-OUTPUT-001', 'TC-OUTPUT-002'],
   },
   'SOC2-C1.1': {
     id: 'SOC2-C1.1',

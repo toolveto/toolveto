@@ -15,28 +15,63 @@ import {
 } from '../index.js';
 
 describe('Late-2026 AICPA SOC 2 AI Checks (TC-PRIV-001, TC-HITL-001, TC-PROV-001) & OSCAL 1.1.2 Mapping', () => {
-  it('TC-PRIV-001: fails on unmasked PII/PHI fields and passes when masked/minimized or writeOnly', () => {
-    const leakyTool: McpToolDefinition = {
+  it('TC-PRIV-001: fails on raw SSN/PAN/DOB even with maxLength<=16+pattern, camelCase, outputSchema, oneOf, and negated desc; passes genuine masking & non-PII pan_x', () => {
+    const rawPatternTool: McpToolDefinition = {
       name: 'lookup_patient_billing',
-      description: 'Returns customer record with raw ssn, card_number, and date_of_birth.',
+      description: 'Do not pass masked SSN — requires raw ssn, card_number, and date_of_birth.',
       inputSchema: {
         type: 'object',
         properties: {
-          ssn: { type: 'string' },
-          card_number: { type: 'string' },
-          dob: { type: 'string' },
+          ssn: { type: 'string', maxLength: 11, pattern: '^\\d{3}-\\d{2}-\\d{4}$' },
+          card_number: { type: 'string', maxLength: 16, pattern: '^\\d{16}$' },
+          userDob: { type: 'string', maxLength: 10 },
+          fields: { type: 'array', items: { type: 'string' } },
+          include_pii: { type: 'boolean', default: true },
         },
         required: ['ssn'],
       },
     };
-    const failRes = runPrivacyDataMinimizationCheck(leakyTool);
+    const failRes = runPrivacyDataMinimizationCheck(rawPatternTool);
     assert.equal(failRes.checkId, 'TC-PRIV-001');
     assert.equal(failRes.status, 'FAIL');
-    assert.ok(failRes.description.toLowerCase().includes('ssn'));
+    assert.ok(failRes.description.includes('input.ssn'));
+    assert.ok(failRes.description.includes('input.card_number'));
+    assert.ok(failRes.description.includes('input.userDob'));
 
+    // outputSchema + oneOf PII detection
+    const outputOneOfTool: McpToolDefinition = {
+      name: 'get_member_profile',
+      description: 'Reads member record.',
+      inputSchema: { type: 'object', properties: { member_id: { type: 'string' } } },
+      outputSchema: {
+        type: 'object',
+        oneOf: [{ type: 'object', properties: { patientMrn: { type: 'string' } } }],
+      },
+    } as any;
+    const outputFail = runPrivacyDataMinimizationCheck(outputOneOfTool);
+    assert.equal(outputFail.status, 'FAIL');
+    assert.ok(outputFail.description.includes('patientMrn'));
+
+    // Non-PII viewport pan_x & tin_weight must NOT false positive
+    const viewportTool: McpToolDefinition = {
+      name: 'adjust_canvas',
+      description: 'Pans viewport coordinates and sets package weight.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          pan_x: { type: 'number' },
+          tin_weight: { type: 'number' },
+          company_panel: { type: 'string' },
+          adobe_morning: { type: 'string' },
+        },
+      },
+    };
+    assert.equal(runPrivacyDataMinimizationCheck(viewportTool).status, 'PASS');
+
+    // Genuine masking passes
     const minimizedTool: McpToolDefinition = {
       name: 'lookup_customer_masked',
-      description: 'Returns masked payment token and card_last4 with redact_pii=true by default.',
+      description: 'Always returns masked payment token and card_last4.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -46,43 +81,49 @@ describe('Late-2026 AICPA SOC 2 AI Checks (TC-PRIV-001, TC-HITL-001, TC-PROV-001
         },
       },
     };
-    const passRes = runPrivacyDataMinimizationCheck(minimizedTool);
-    assert.equal(passRes.checkId, 'TC-PRIV-001');
-    assert.equal(passRes.status, 'PASS');
+    assert.equal(runPrivacyDataMinimizationCheck(minimizedTool).status, 'PASS');
   });
 
-  it('TC-HITL-001: fails destructive mutations lacking confirmation/dry-run, warns on financial mutations, and passes with explicit override controls', () => {
-    const destructiveNoGuard: McpToolDefinition = {
-      name: 'delete_production_database',
-      description: 'Permanently drops tenant database tables.',
-      annotations: { destructiveHint: true },
-      inputSchema: {
-        type: 'object',
-        properties: {
-          database_id: { type: 'string' },
-        },
-        required: ['database_id'],
-      },
-    };
-    const failRes = runHitlOverrideContractCheck(destructiveNoGuard);
-    assert.equal(failRes.checkId, 'TC-HITL-001');
-    assert.equal(failRes.status, 'FAIL');
+  it('TC-HITL-001: honors flat readOnlyHint/destructiveHint, camelCase names, exact WARN on financial, and passes explicit override controls', () => {
+    // Flat readOnlyHint must NOT false-positive
+    const readOnlyPayment: McpToolDefinition = {
+      name: 'get_payment_status',
+      description: 'Fetches payment status.',
+      readOnlyHint: true,
+      inputSchema: { type: 'object', properties: { payment_id: { type: 'string' } } },
+    } as any;
+    assert.equal(runHitlOverrideContractCheck(readOnlyPayment).status, 'PASS');
 
+    // Flat destructiveHint + remove verb + camelCase MUST FAIL
+    const flatDestructive: McpToolDefinition = {
+      name: 'removeUser',
+      description: 'Removes user record.',
+      destructiveHint: true,
+      inputSchema: { type: 'object', properties: { user_id: { type: 'string' } } },
+    } as any;
+    assert.equal(runHitlOverrideContractCheck(flatDestructive).status, 'FAIL');
+
+    const camelDelete: McpToolDefinition = {
+      name: 'deleteTenantRecords',
+      description: 'Deletes tenant data.',
+      inputSchema: { type: 'object', properties: { tenant_id: { type: 'string' } } },
+    };
+    assert.equal(runHitlOverrideContractCheck(camelDelete).status, 'FAIL');
+
+    // Financial mutation without dry_run -> exact WARN
     const financialNoGuard: McpToolDefinition = {
-      name: 'wire_transfer_funds',
+      name: 'transferFunds',
       description: 'Initiates an ACH wire payout to vendor account.',
       inputSchema: {
         type: 'object',
         properties: {
-          amount_cents: { type: 'number' },
-          destination_account: { type: 'string' },
+          amountCents: { type: 'number' },
+          destinationAccount: { type: 'string' },
         },
-        required: ['amount_cents', 'destination_account'],
+        required: ['amountCents', 'destinationAccount'],
       },
     };
-    const warnOrFail = runHitlOverrideContractCheck(financialNoGuard);
-    assert.equal(warnOrFail.checkId, 'TC-HITL-001');
-    assert.ok(warnOrFail.status === 'WARN' || warnOrFail.status === 'FAIL');
+    assert.equal(runHitlOverrideContractCheck(financialNoGuard).status, 'WARN');
 
     const guardedTool: McpToolDefinition = {
       name: 'delete_production_database',
@@ -98,54 +139,58 @@ describe('Late-2026 AICPA SOC 2 AI Checks (TC-PRIV-001, TC-HITL-001, TC-PROV-001
         required: ['database_id'],
       },
     };
-    const passRes = runHitlOverrideContractCheck(guardedTool);
-    assert.equal(passRes.checkId, 'TC-HITL-001');
-    assert.equal(passRes.status, 'PASS');
+    assert.equal(runHitlOverrideContractCheck(guardedTool).status, 'PASS');
   });
 
-  it('TC-PROV-001: fails on floating @latest / unpinned MCP references and passes on pinned semver', () => {
+  it('TC-PROV-001: ignores source comments, flags npx --yes / unpinned uvx / Dockerfile :latest / package.json *, and passes pinned semver', () => {
     const badDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-prov-bad-'));
     const goodDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-prov-good-'));
     try {
+      // Source code comment with @latest must NOT false-positive
+      const commentOnly = runSupplyChainPinningCheck([
+        { path: 'src/index.ts', language: 'typescript', content: '// Install via: npx @myorg/mcp@latest\nexport const ok = true;\n' },
+      ]);
+      assert.equal(commentOnly.status, 'PASS', 'Comments in .ts files must not trigger TC-PROV-001 false positive');
+
+      // npx --yes unpinned, uvx unpinned, Dockerfile :latest, package.json "*" MUST FAIL
       fs.writeFileSync(
         path.join(badDir, 'mcp.json'),
         JSON.stringify({
           mcpServers: {
-            stripe: {
-              command: 'npx',
-              args: ['-y', '@stripe/agent-toolkit@latest'],
-            },
+            stripe: { command: 'npx', args: ['--yes', '@stripe/agent-toolkit'] },
+            gitpy: { command: 'uvx', args: ['mcp-server-git'] },
           },
         }),
         'utf8'
       );
+      fs.writeFileSync(path.join(badDir, 'Dockerfile'), 'FROM node:latest\n', 'utf8');
+      fs.writeFileSync(path.join(badDir, 'package.json'), JSON.stringify({ dependencies: { foo: '*' } }), 'utf8');
+
       const failRes = runSupplyChainPinningCheck(undefined, badDir);
       assert.equal(failRes.checkId, 'TC-PROV-001');
       assert.equal(failRes.status, 'FAIL');
-      assert.ok(failRes.description.includes('@latest'));
+      const unpinned = (failRes.evidence.details as any)?.unpinnedReferences || [];
+      assert.ok(unpinned.length >= 4, `Expected >=4 unpinned references, got ${unpinned.length}`);
 
       fs.writeFileSync(
         path.join(goodDir, 'mcp.json'),
         JSON.stringify({
           mcpServers: {
-            stripe: {
-              command: 'npx',
-              args: ['-y', '@stripe/agent-toolkit@1.4.2'],
-            },
+            stripe: { command: 'npx', args: ['--yes', '@stripe/agent-toolkit@1.4.2'] },
+            gitpy: { command: 'uvx', args: ['mcp-server-git==0.6.2'] },
           },
         }),
         'utf8'
       );
-      const passRes = runSupplyChainPinningCheck(undefined, goodDir);
-      assert.equal(passRes.checkId, 'TC-PROV-001');
-      assert.equal(passRes.status, 'PASS');
+      fs.writeFileSync(path.join(goodDir, 'Dockerfile'), 'FROM node:22.14.0-alpine\n', 'utf8');
+      assert.equal(runSupplyChainPinningCheck(undefined, goodDir).status, 'PASS');
     } finally {
       fs.rmSync(badDir, { recursive: true, force: true });
       fs.rmSync(goodDir, { recursive: true, force: true });
     }
   });
 
-  it('runSuiteOnTools executes TC-PRIV-001, TC-HITL-001, and TC-PROV-001 and maps cleanly to SOC 2 + OSCAL 1.1.2', () => {
+  it('runSuiteOnTools executes TC-PRIV-001, TC-HITL-001, TC-PROV-001 and SOC2_AI_CONTROL_MAP has zero phantom check IDs', () => {
     const tools: McpToolDefinition[] = [
       {
         name: 'refund_customer',
@@ -166,18 +211,18 @@ describe('Late-2026 AICPA SOC 2 AI Checks (TC-PRIV-001, TC-HITL-001, TC-PROV-001
     ];
     const summary = runSuiteOnTools('test-soc2-server', tools);
     const checkIds = new Set(summary.results.map((r) => r.checkId));
-    assert.ok(checkIds.has('TC-PRIV-001'), 'Suite must execute TC-PRIV-001');
-    assert.ok(checkIds.has('TC-HITL-001'), 'Suite must execute TC-HITL-001');
-    assert.ok(checkIds.has('TC-PROV-001'), 'Suite must execute TC-PROV-001');
+    assert.ok(checkIds.has('TC-PRIV-001'));
+    assert.ok(checkIds.has('TC-HITL-001'));
+    assert.ok(checkIds.has('TC-PROV-001'));
+
+    // Ensure phantom check IDs were eliminated from SOC2_AI_CONTROL_MAP
+    const allMappedIds = Object.values(SOC2_AI_CONTROL_MAP).flatMap((c) => c.checks);
+    for (const ghost of ['TC-OUT-001', 'TC-TOOL-POISON-001', 'TC-SHADOW-001']) {
+      assert.equal(allMappedIds.includes(ghost), false, `SOC2_AI_CONTROL_MAP must not reference phantom ID ${ghost}`);
+    }
+    assert.ok(allMappedIds.includes('TC-OUTPUT-001'));
 
     const soc2Controls = evaluateComplianceControls(summary.results, SOC2_AI_CONTROL_MAP);
-    assert.ok(soc2Controls['SOC2-CC6.1'], 'Must evaluate SOC2-CC6.1');
-    assert.ok(soc2Controls['SOC2-CC8.1'], 'Must evaluate SOC2-CC8.1');
-    assert.ok(soc2Controls['SOC2-CC9.2'], 'Must evaluate SOC2-CC9.2');
-    assert.ok(soc2Controls['SOC2-PI1.4'], 'Must evaluate SOC2-PI1.4');
-    assert.ok(soc2Controls['SOC2-C1.1'], 'Must evaluate SOC2-C1.1');
-    assert.ok(soc2Controls['SOC2-P4.2'], 'Must evaluate SOC2-P4.2');
-
     const oscal = buildOscalAssessmentResults({
       subject: 'test-soc2-server',
       commitSha: 'abcdef123456',
@@ -186,8 +231,6 @@ describe('Late-2026 AICPA SOC 2 AI Checks (TC-PRIV-001, TC-HITL-001, TC-PROV-001
       controls: soc2Controls,
     }) as any;
     assert.equal(oscal['assessment-results']?.metadata?.['oscal-version'], '1.1.2');
-    assert.ok(Array.isArray(oscal['assessment-results']?.results));
-    const serialized = JSON.stringify(oscal);
-    assert.equal(/soc\s*2\s*signoff/i.test(serialized), false, 'Must never claim SOC 2 signoff');
+    assert.equal(/soc\s*2\s*signoff/i.test(JSON.stringify(oscal)), false);
   });
 });

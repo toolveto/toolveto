@@ -37,7 +37,7 @@ export function createProgram(): Command {
 
   program
     .command('check')
-    .description('Run 43 deterministic MCP checks (+4 doctor = 47 Free checks across 19 invariant families; <90s, $0, zero LLM)')
+    .description('Run 46 deterministic MCP checks (+4 doctor = 50 Free checks across 22 invariant families; <90s, $0, zero LLM)')
     .argument('<target>', 'Path to local MCP server directory, binary, or Streamable HTTP URL')
     .option('--with-llm', 'Enable Stage 4 LLM E_heal self-heal judge (requires API key)')
     .option('--allow-destructive', 'Authorize live stateful replay and concurrent burst mutations (D1)')
@@ -173,7 +173,7 @@ export function createProgram(): Command {
     .option('-t, --target <path>', 'Target server path or schema file', '.')
     .option('-o, --output <path>', 'Output file destination')
     .option('-s, --secret <secret>', 'Signing secret (>= 32 chars) for HS256 JWS attestation')
-    .option('--alg <alg>', 'JWS signing algorithm: hs256, ed25519 (EdDSA), or es256', 'hs256')
+    .option('--alg <alg>', 'JWS signing algorithm: hs256, ed25519 (EdDSA), or es256 (auto-detected when --private-key is set)')
     .option('--private-key <path>', 'Private key PEM/JWK path (or inline PEM) for Ed25519/ES256 signing')
     .option('--emit-public-key <path>', 'Write matching public key JWK to file for offline verification')
     .option('--allow-exec', 'Authorize spawning local server entrypoint scripts discovered inside target directory')
@@ -248,6 +248,7 @@ export function createProgram(): Command {
     .option('-s, --secret <secret>', 'Optional signing secret (>= 32 chars) for weaveproof-genome/v1 preDeployAttestation JWS')
     .option('--alg <alg>', 'Optional JWS signing algorithm (hs256, ed25519, es256) for weaveproof-genome/v1')
     .option('--private-key <path>', 'Optional Ed25519/ES256 private key path/PEM for weaveproof-genome/v1')
+    .option('-k, --public-key <path>', 'Optional Ed25519/ES256 public key path/PEM/JWK to verify --evidence JWS signature')
     .option('--allow-exec', 'Authorize spawning local server entrypoint scripts discovered inside target directory')
     .option('--demo', 'Allow synthetic demo tools when target has zero tools')
     .option('--api-url <url>', 'ToolVeto Cloud API base URL')

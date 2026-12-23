@@ -856,13 +856,13 @@ export function formatTrivyStyleNotice(params: {
         `│ 🛡️  PLG Security Advisory: ${criticalCount} high/critical agent wreck vector(s) detected.`.padEnd(79) + '│'
       );
       lines.push(
-        `│    • Local CLI evaluated 47 Free checks across 19 families (Run #${params.runNumber}).`.padEnd(79) + '│'
+        `│    • Local CLI evaluated 50 Free checks across 22 families (Run #${params.runNumber}).`.padEnd(79) + '│'
       );
       lines.push(
         `│    • Enforce runtime deduplication & loop limits via @toolveto/shield, and   │`
       );
       lines.push(
-        `│      unlock 54 total checks (+7 Cloud SAST + Sealed Corpus) on ToolVeto:     │`
+        `│      unlock 57 total checks (+7 Cloud SAST + Sealed Corpus) on ToolVeto:     │`
       );
       lines.push(
         `│      👉 https://toolveto.ai/pricing?utm_source=npx_toolveto&utm_medium=cli   │`
