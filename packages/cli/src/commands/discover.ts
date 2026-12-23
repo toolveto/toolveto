@@ -314,6 +314,21 @@ export function sanitizeCommandSignatureZeroSecret(command: string, args: string
       safeArgs.push(ENV_VAR_REF_RE.test(val.trim()) ? s : `${s.slice(0, eqIdx)}=[REDACTED]`);
       continue;
     }
+    if (/^(?:--header|-H)=.+/i.test(s)) {
+      const eqIdx = s.indexOf('=');
+      const flagPrefix = s.slice(0, eqIdx + 1);
+      const headerBody = s.slice(eqIdx + 1);
+      if (/^[A-Za-z0-9_-]+\s*:\s*.+$/.test(headerBody)) {
+        const colonIdx = headerBody.indexOf(':');
+        const hVal = headerBody.slice(colonIdx + 1).trim();
+        safeArgs.push(
+          ENV_VAR_REF_RE.test(hVal) ? s : `${flagPrefix}${headerBody.slice(0, colonIdx)}: [REDACTED]`
+        );
+      } else {
+        safeArgs.push(ENV_VAR_REF_RE.test(headerBody.trim()) ? s : `${flagPrefix}[REDACTED]`);
+      }
+      continue;
+    }
     const standaloneKv = s.match(STANDALONE_SECRET_KV_RE);
     if (standaloneKv) {
       const [, kvKey, kvVal] = standaloneKv;
@@ -400,6 +415,11 @@ function detectPlaintextSecrets(envObj: unknown, args: string[], command = ''): 
     if (/^--?(?:api[-_]?key|token|secret|password|passwd|auth|key|dsn|database[-_]?url)=.+/i.test(s)) {
       const val = s.slice(s.indexOf('=') + 1).trim();
       if (val && !ENV_VAR_REF_RE.test(val)) return true;
+    }
+    if (/^(?:--header|-H)=.+/i.test(s)) {
+      const headerBody = s.slice(s.indexOf('=') + 1).trim();
+      const hVal = headerBody.includes(':') ? headerBody.slice(headerBody.indexOf(':') + 1).trim() : headerBody;
+      if (hVal && !ENV_VAR_REF_RE.test(hVal)) return true;
     }
     const standaloneKv = s.match(STANDALONE_SECRET_KV_RE);
     if (standaloneKv) {
@@ -497,7 +517,8 @@ export function scanLocalMcpConfigs(options: DiscoverOptions = {}): DiscoverRepo
           break;
         }
       }
-      const hasFloatingLatest = /@latest\b/i.test(fullRaw) || hasUnpinnedRunnerPkg;
+      const hasMutableDockerLatest = /\bdocker\s+run\b/i.test(fullRaw) && /:latest\b/i.test(fullRaw);
+      const hasFloatingLatest = /@latest\b/i.test(fullRaw) || hasUnpinnedRunnerPkg || hasMutableDockerLatest;
       const commandSignature = sanitizeCommandSignatureZeroSecret(command, args) || serverName;
       const manifestSha256 = crypto
         .createHash('sha256')

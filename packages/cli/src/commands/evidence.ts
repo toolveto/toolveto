@@ -341,7 +341,8 @@ function tryLoadVerifiedPrecomputedSummary(
     return null;
   }
 
-  const signingSecret = material.hmacSecret || process.env.TOOLVETO_SIGNING_SECRET || '';
+  const signingSecret =
+    material.alg === 'HS256' ? material.hmacSecret || process.env.TOOLVETO_SIGNING_SECRET || '' : '';
   if (material.isEphemeralDemo || (!signingSecret && !material.publicKey)) {
     throw new Error(
       'Refusing to sign unauthenticated precomputed SuiteSummary JSON without a verified cryptographic signature or HMAC.'
