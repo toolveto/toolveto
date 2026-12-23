@@ -19,6 +19,7 @@ import { resolveCloudCredentials } from '../telemetry.js';
 export interface DiscoverOptions {
   target?: string;
   json?: boolean;
+  format?: 'terminal' | 'json' | 'soc2-dc200' | string;
   upload?: boolean;
   enforceCatalog?: boolean;
   policyFile?: string;
@@ -75,8 +76,112 @@ export interface DiscoverReport {
   pqcSummary?: DiscoverPqcSummary;
   cbom?: CycloneDxCbomDocument;
   cbomWrittenTo?: string;
+  soc2Dc200?: Record<string, unknown>;
+  soc2Dc200WrittenTo?: string;
   uploaded?: boolean;
   uploadError?: string;
+}
+
+/**
+ * Generates an AICPA SOC 2 Description Criteria (DC / TSP 200, Nov 2026 AI draft)
+ * Section III "AI System Boundary & Developer Endpoint MCP Inventory" artifact.
+ * Strictly zero-secret and zero-raw-path (uses pseudonymized hostHmac + sanitized signatures).
+ */
+export function buildSoc2Dc200Inventory(report: DiscoverReport): {
+  markdown: string;
+  document: Record<string, unknown>;
+} {
+  const scannedIso = new Date(report.scannedAt).toISOString();
+  const approvedCount = report.servers.filter((s) => s.catalogStatus === 'APPROVED').length;
+  const quarantinedCount = report.summary.quarantinedCount;
+  const unreviewedCount = Math.max(0, report.servers.length - approvedCount - quarantinedCount);
+  const zeroSecretHygienePassed = report.summary.plaintextSecretCount === 0;
+
+  const inventoryEntries = report.servers.map((s) => ({
+    ideClient: s.ideClient,
+    serverName: s.serverName,
+    commandSignature: s.commandSignature,
+    manifestSha256: s.manifestSha256,
+    floatingLatestRisk: s.hasFloatingLatest,
+    plaintextSecretFlagged: s.hasPlaintextSecret,
+    runtimeShieldWrapped: s.isWrapped,
+    catalogStatus: s.catalogStatus || 'UNREVIEWED',
+    ...(s.catalogReason ? { catalogReason: s.catalogReason } : {}),
+    transport: s.pqc?.transport || 'stdio-local',
+    dataSensitivity: s.pqc?.dataSensitivity || 'STANDARD',
+    hndlPriority: s.pqc?.hndlPriority || 'LOW',
+    pqcKemNegotiated: Boolean(s.pqc?.tls?.pqcKemNegotiated),
+  }));
+
+  const document: Record<string, unknown> = {
+    schemaVersion: 'toolveto-soc2-dc200/v1',
+    standard: 'AICPA SOC 2 Description Criteria (DC / TSP 200 — Nov 2026 AI Draft, Section III System Boundary)',
+    complianceFraming: 'Automated endpoint discovery evidence supporting CPA SOC 2 System Description review',
+    generatedAt: scannedIso,
+    hostPseudonym: report.hostHmac,
+    zeroSecretHygieneAttestation: {
+      passed: zeroSecretHygienePassed,
+      plaintextSecretsFlaggedCount: report.summary.plaintextSecretCount,
+      rawSecretsExported: 0,
+      rawLocalPathsExported: 0,
+    },
+    boundarySummary: {
+      configsInspected: report.configsInspected,
+      totalDiscoveredMcpServers: report.summary.totalServers,
+      approvedCatalogCount: approvedCount,
+      quarantinedCatalogCount: quarantinedCount,
+      unreviewedCount,
+      shieldWrappedCount: report.summary.totalServers - report.summary.unwrappedCount,
+      unwrappedCount: report.summary.unwrappedCount,
+      floatingLatestRiskCount: report.summary.floatingLatestCount,
+      lethalTrifectaExposed: report.summary.lethalTrifectaExposed,
+      ...(report.pqcSummary ? { pqcSummary: report.pqcSummary } : {}),
+    },
+    servers: inventoryEntries,
+  };
+
+  const rows =
+    inventoryEntries.length > 0
+      ? inventoryEntries
+          .map(
+            (e) =>
+              `| \`${e.ideClient}\` | \`${e.serverName}\` | \`${e.commandSignature.replace(/\|/g, '\\|')}\` | \`${e.manifestSha256.slice(0, 12)}\` | ${e.floatingLatestRisk ? '⚠️ FLOATING `@latest`' : '✅ Pinned'} | ${e.runtimeShieldWrapped ? '✅ Shielded' : '⚠️ Unwrapped'} | **${e.catalogStatus}** | ${e.transport} (${e.hndlPriority}) |`
+          )
+          .join('\n')
+      : '| *(none)* | *(no MCP servers discovered)* | — | — | — | — | — | — |';
+
+  const markdown = [
+    `# SOC 2 DC / TSP 200 — Section III: AI System Boundary & Developer Endpoint MCP Inventory`,
+    ``,
+    `- **Standard Reference:** AICPA Description Criteria (DC / TSP 200, Nov 2026 AI Draft) & CC6.8 Shadow AI Governance`,
+    `- **Endpoint Pseudonym (HMAC):** \`${report.hostHmac}\``,
+    `- **Inventory Timestamp (UTC):** \`${scannedIso}\``,
+    `- **IDE Configurations Inspected:** ${report.configsInspected}`,
+    `- **Zero-Secret Hygiene Attestation:** ${zeroSecretHygienePassed ? '✅ PASS (0 plaintext credentials detected in IDE MCP configs; 0 raw secrets or filesystem paths exported)' : `❌ ACTION REQUIRED (${report.summary.plaintextSecretCount} config(s) flagged with literal credentials — remediate via \`npx toolveto doctor --fix\`)`}`,
+    ``,
+    `## Boundary Summary`,
+    `- **Total Discovered MCP Servers:** ${report.summary.totalServers}`,
+    `- **Catalog Governance Status:** ${approvedCount} Approved • ${quarantinedCount} Quarantined • ${unreviewedCount} Unreviewed`,
+    `- **Supply-Chain Pinning Risk (\`@latest\`):** ${report.summary.floatingLatestCount} server(s)`,
+    `- **Runtime Shield Coverage:** ${report.summary.totalServers - report.summary.unwrappedCount}/${report.summary.totalServers} wrapped`,
+    `- **Cross-MCP Lethal Trifecta Exposure:** ${report.summary.lethalTrifectaExposed ? '⚠️ DETECTED (Ingest + Private Data + Egress present on endpoint)' : '✅ Not detected'}`,
+    ...(report.pqcSummary
+      ? [
+          `- **Post-Quantum TLS Posture (X25519MLKEM768):** ${report.pqcSummary.pqcReadyCount}/${report.pqcSummary.remoteEndpointsCount} remote endpoints (${report.pqcSummary.pqcReadinessPercent}%) • HNDL Critical: ${report.pqcSummary.hndlCriticalCount}`,
+        ]
+      : []),
+    ``,
+    `## Discovered AI Tool & MCP Server Inventory`,
+    ``,
+    `| IDE Client | Server Name | Sanitized Command Signature | Manifest SHA-256 | Version Pinning | Shield Status | Catalog Status | Transport (HNDL) |`,
+    `|---|---|---|---|---|---|---|---|`,
+    rows,
+    ``,
+    `> *Generated deterministically by \`npx toolveto discover --format soc2-dc200\`. Ready to paste into SOC 2 Section III (System Description — AI Components & Subservice Boundaries). Supports CPA review; not an independent CPA opinion.*`,
+    ``,
+  ].join('\n');
+
+  return { markdown, document };
 }
 
 const SECRET_KEY_PATTERN = /(key|token|secret|password|passwd|auth|bearer|credential|dsn|private)/i;
@@ -362,13 +467,15 @@ export async function enrichDiscoverReportWithCbom(
 
 export async function discoverCommand(options: DiscoverOptions = {}): Promise<DiscoverReport> {
   const report = scanLocalMcpConfigs(options);
+  const requestedFormat = String(options.format || (options.json ? 'json' : 'terminal')).trim().toLowerCase();
+  const isSoc2Dc200 = requestedFormat === 'soc2-dc200' || requestedFormat === 'dc200';
 
-  if (options.cbom || options.out) {
+  if (options.cbom || (options.out && !isSoc2Dc200)) {
     await enrichDiscoverReportWithCbom(report, {
       offline: options.offline,
       allowPrivate: options.allowPrivate,
     });
-    if (options.out && report.cbom) {
+    if (options.out && report.cbom && !isSoc2Dc200) {
       const resolvedOut = path.resolve(process.cwd(), options.out);
       fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
       fs.writeFileSync(resolvedOut, JSON.stringify(report.cbom, null, 2), 'utf8');
@@ -478,6 +585,24 @@ export async function discoverCommand(options: DiscoverOptions = {}): Promise<Di
         process.exitCode = 1;
       }
     }
+  }
+
+  if (isSoc2Dc200) {
+    const dc200 = buildSoc2Dc200Inventory(report);
+    report.soc2Dc200 = dc200.document;
+    const outputText = options.json ? JSON.stringify(dc200.document, null, 2) : dc200.markdown;
+    if (options.out) {
+      const resolvedOut = path.resolve(process.cwd(), options.out);
+      fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
+      fs.writeFileSync(resolvedOut, outputText, 'utf8');
+      report.soc2Dc200WrittenTo = resolvedOut;
+      if (!options.json) {
+        console.log(`\n✅ Wrote SOC 2 DC / TSP 200 AI System Boundary Inventory -> ${resolvedOut}\n`);
+      }
+    } else {
+      console.log(outputText);
+    }
+    return report;
   }
 
   if (options.json) {

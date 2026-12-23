@@ -39,6 +39,11 @@ import {
   runPqJwtHeaderAgilityCheck,
 } from './checks/tc-auth.js';
 import { runPqcReadinessCheck } from './checks/tc-pqc.js';
+import {
+  runPrivacyDataMinimizationCheck,
+  runHitlOverrideContractCheck,
+  runSupplyChainPinningCheck,
+} from './checks/tc-soc2-ai.js';
 import { runResourceListCheck, runResourceReadCheck, runServerCapabilityCheck } from './checks/resources-coverage.js';
 import { runCancellationCheck, runLatencyProfilingCheck } from './checks/cancellation-latency.js';
 import { runAnnotationCrossCheck } from './checks/annotation-cross-check.js';
@@ -174,6 +179,8 @@ export async function runSuite(
         }
         toolResults.push(runDryRunCheck(tool));
         toolResults.push(runOAuthScopeCheck(tool));
+        toolResults.push(runPrivacyDataMinimizationCheck(normalizedTool));
+        toolResults.push(runHitlOverrideContractCheck(normalizedTool));
         if (client) {
           toolResults.push(await runTenantIsolationCheck(tool, client, destructiveAuthorization));
           toolResults.push(await runRootsPathTraversalCheck(tool, client, destructiveAuthorization));
@@ -201,6 +208,7 @@ export async function runSuite(
   results.push(runHttpTransportAuthCheck(options.sourceFiles, target));
   results.push(runPqcReadinessCheck(options.sourceFiles, target));
   results.push(await runPqJwtHeaderAgilityCheck(options.sourceFiles, target));
+  results.push(runSupplyChainPinningCheck(options.sourceFiles, options.targetDir || target));
   results.push(runResourceTemplateSecurityCheck(options.resourceTemplates, options.sourceFiles));
 
   // Resource / Prompt / Capability surface checks

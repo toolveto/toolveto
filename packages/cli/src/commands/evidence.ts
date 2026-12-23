@@ -9,11 +9,16 @@ import {
   SuiteSummary,
   computeToolDefinitionHash,
   canonicalizeJson,
+  SOC2_AI_CONTROL_MAP,
+  evaluateComplianceControls,
+  buildOscalAssessmentResults,
 } from '@toolveto/core';
 import { discoverToolsFromTarget } from '../discovery.js';
 
+export type EvidenceSigningAlg = 'HS256' | 'EdDSA' | 'ES256';
+
 export interface EvidenceOptions {
-  format?: 'aiuc1' | 'owasp' | 'json' | string;
+  format?: 'aiuc1' | 'owasp' | 'soc2' | 'soc2-aiuc1' | 'oscal' | 'json' | string;
   period?: string;
   output?: string;
   target?: string;
@@ -21,6 +26,9 @@ export interface EvidenceOptions {
   demo?: boolean;
   allowExec?: boolean;
   secret?: string;
+  alg?: 'hs256' | 'ed25519' | 'eddsa' | 'es256' | string;
+  privateKey?: string;
+  emitPublicKey?: string;
 }
 
 export function parseEvidencePeriodDays(period?: string): number {
@@ -42,30 +50,32 @@ export const AIUC1_CONTROL_MAP: Record<string, { title: string; checks: string[]
   },
   'AIUC-1-5.1-auth-model': {
     title: 'Authentication, Tenant Isolation & Scoped Authorization Controls',
-    checks: ['TC-AUTH-001', 'TC-AUTH-002', 'TC-AUTH-003', 'TC-DRYRUN-001'],
+    checks: ['TC-AUTH-001', 'TC-AUTH-002', 'TC-AUTH-003', 'TC-AUTH-004', 'TC-DRYRUN-001', 'TC-HITL-001'],
   },
   'AIUC-1-6.3-loop-protection': {
     title: 'Runaway Agent Retry & Loop Circuit Breakers',
     checks: ['TC-ERR-001', 'TC-FUZZ-001', 'TC-FUZZ-WIRE-001', 'TC-SAMPLING-001'],
   },
   'AIUC-1-7.1-data-minimization': {
-    title: 'Context Hygiene, Memory Budget & Pagination Boundary Limits',
-    checks: ['TC-CTX-001', 'TC-SCHEMA-001', 'TC-SCHEMA-002', 'TC-SCHEMA-003', 'TC-RES-001', 'TC-RES-002'],
+    title: 'Context Hygiene, PII/PHI Data Minimization & Pagination Boundary Limits',
+    checks: ['TC-CTX-001', 'TC-PRIV-001', 'TC-SCHEMA-001', 'TC-SCHEMA-002', 'TC-SCHEMA-003', 'TC-RES-001', 'TC-RES-002'],
   },
   'OWASP-AGENTIC-1-prompt-inject': {
     title: 'Indirect Prompt Injection, Exfiltration & Traversal Prevention',
-    checks: ['TC-VETO-INJECT-001', 'TC-VETO-EXFIL-001', 'TC-SEC-002', 'TC-SEC-003', 'TC-RES-002', 'TC-AUTH-003'],
+    checks: ['TC-VETO-INJECT-001', 'TC-VETO-EXFIL-001', 'TC-SEC-002', 'TC-SEC-003', 'TC-TOXIC-001', 'TC-RES-002', 'TC-AUTH-003'],
   },
   'OWASP-AGENTIC-3-excess-agency': {
-    title: 'Blind Write Mitigation, Capability Sandboxing & Read-Before-Write Verification',
-    checks: ['TC-PAIR-001', 'TC-CAP-001', 'TC-RACE-001'],
+    title: 'Blind Write Mitigation, Capability Sandboxing, Supply-Chain Pinning & Read-Before-Write Verification',
+    checks: ['TC-PAIR-001', 'TC-CAP-001', 'TC-RACE-001', 'TC-HITL-001', 'TC-PROV-001'],
   },
 };
+
+export { SOC2_AI_CONTROL_MAP };
 
 const DEMO_EVIDENCE_TOOLS: McpToolDefinition[] = [
   {
     name: 'execute_settlement',
-    description: 'Settles payment transaction with banking partner',
+    description: 'Settles payment transaction with banking partner with explicit dry_run preview and approval token',
     isMutation: true,
     inputSchema: {
       type: 'object',
@@ -73,6 +83,7 @@ const DEMO_EVIDENCE_TOOLS: McpToolDefinition[] = [
         transaction_id: { type: 'string' },
         idempotency_key: { type: 'string' },
         amount: { type: 'number' },
+        dry_run: { type: 'boolean' },
       },
       required: ['transaction_id', 'idempotency_key', 'amount'],
     },
@@ -102,13 +113,147 @@ const DEMO_EVIDENCE_TOOLS: McpToolDefinition[] = [
   },
 ];
 
-function signAttestationJws(payload: Record<string, unknown>, keyId = 'toolveto-cli-v1', signingSecret: string): string {
-  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'TV-EVIDENCE-JWS', kid: keyId })).toString('base64url');
+interface ResolvedSigningMaterial {
+  alg: EvidenceSigningAlg;
+  keyId: string;
+  hmacSecret?: string;
+  privateKey?: crypto.KeyObject;
+  publicKey?: crypto.KeyObject;
+  publicKeyJwk?: Record<string, unknown>;
+  isEphemeralDemo: boolean;
+}
+
+function loadPrivateKeyObject(rawOrPath: string): crypto.KeyObject {
+  let content = rawOrPath.trim();
+  if (fs.existsSync(content) && fs.statSync(content).isFile()) {
+    content = fs.readFileSync(content, 'utf8').trim();
+  }
+  if (content.startsWith('base64:')) {
+    content = Buffer.from(content.slice('base64:'.length).trim(), 'base64').toString('utf8').trim();
+  }
+  if (content.startsWith('{')) {
+    const parsed = JSON.parse(content);
+    if (typeof parsed.privateKeyPem === 'string') {
+      return crypto.createPrivateKey(parsed.privateKeyPem);
+    }
+    return crypto.createPrivateKey({ key: parsed, format: 'jwk' });
+  }
+  return crypto.createPrivateKey(content);
+}
+
+function normalizeRequestedAlg(rawAlg?: string, privateKeyObj?: crypto.KeyObject): EvidenceSigningAlg {
+  const clean = String(rawAlg || '').trim().toLowerCase();
+  if (clean === 'ed25519' || clean === 'eddsa') return 'EdDSA';
+  if (clean === 'es256' || clean === 'ecdsa' || clean === 'p-256') return 'ES256';
+  if (clean === 'hs256' || clean === 'hmac') return 'HS256';
+  if (privateKeyObj) {
+    if (privateKeyObj.asymmetricKeyType === 'ed25519') return 'EdDSA';
+    if (privateKeyObj.asymmetricKeyType === 'ec') return 'ES256';
+  }
+  return 'HS256';
+}
+
+export function resolveEvidenceSigningMaterial(options: EvidenceOptions): ResolvedSigningMaterial | null {
+  const rawPrivateKey = options.privateKey || process.env.TOOLVETO_SIGNING_PRIVATE_KEY || '';
+  const requestedAlgClean = String(options.alg || '').trim().toLowerCase();
+  const wantsAsymmetric =
+    Boolean(rawPrivateKey) ||
+    requestedAlgClean === 'ed25519' ||
+    requestedAlgClean === 'eddsa' ||
+    requestedAlgClean === 'es256' ||
+    requestedAlgClean === 'ecdsa';
+
+  if (wantsAsymmetric) {
+    if (rawPrivateKey) {
+      const priv = loadPrivateKeyObject(rawPrivateKey);
+      const alg = normalizeRequestedAlg(options.alg, priv);
+      if (alg === 'EdDSA' && priv.asymmetricKeyType !== 'ed25519') {
+        throw new Error(`Signing key type '${priv.asymmetricKeyType}' does not match --alg ed25519 (EdDSA).`);
+      }
+      if (alg === 'ES256' && priv.asymmetricKeyType !== 'ec') {
+        throw new Error(`Signing key type '${priv.asymmetricKeyType}' does not match --alg es256 (ES256).`);
+      }
+      const pub = crypto.createPublicKey(priv);
+      const jwk = pub.export({ format: 'jwk' }) as Record<string, unknown>;
+      const thumbprint = crypto.createHash('sha256').update(canonicalizeJson(jwk)).digest('hex').slice(0, 12);
+      const keyId = options.keyId || `toolveto-cli-${alg.toLowerCase()}-${thumbprint}`;
+      return {
+        alg,
+        keyId,
+        privateKey: priv,
+        publicKey: pub,
+        publicKeyJwk: { ...jwk, kid: keyId, alg, use: 'sig' },
+        isEphemeralDemo: false,
+      };
+    }
+
+    if (options.demo) {
+      const alg = normalizeRequestedAlg(options.alg);
+      const kp =
+        alg === 'ES256'
+          ? crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+          : crypto.generateKeyPairSync('ed25519');
+      const jwk = kp.publicKey.export({ format: 'jwk' }) as Record<string, unknown>;
+      const keyId = `toolveto-ephemeral-${alg.toLowerCase()}`;
+      return {
+        alg,
+        keyId,
+        privateKey: kp.privateKey,
+        publicKey: kp.publicKey,
+        publicKeyJwk: { ...jwk, kid: keyId, alg, use: 'sig' },
+        isEphemeralDemo: true,
+      };
+    }
+
+    return null;
+  }
+
+  let effectiveSecret = options.secret || process.env.TOOLVETO_SIGNING_SECRET || '';
+  if (effectiveSecret && effectiveSecret.length >= 32) {
+    return {
+      alg: 'HS256',
+      keyId: options.keyId || 'toolveto-cli-v1',
+      hmacSecret: effectiveSecret,
+      isEphemeralDemo: false,
+    };
+  }
+  if (options.demo) {
+    effectiveSecret = crypto.randomBytes(32).toString('hex');
+    return {
+      alg: 'HS256',
+      keyId: 'toolveto-ephemeral-preview',
+      hmacSecret: effectiveSecret,
+      isEphemeralDemo: true,
+    };
+  }
+  return null;
+}
+
+export function signAttestationJwsWithMaterial(
+  payload: Record<string, unknown>,
+  material: ResolvedSigningMaterial
+): string {
+  const header = Buffer.from(
+    JSON.stringify({ alg: material.alg, typ: 'TV-EVIDENCE-JWS', kid: material.keyId })
+  ).toString('base64url');
   const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const hmac = crypto.createHmac('sha256', signingSecret);
-  hmac.update(`${header}.${body}`);
-  const sig = hmac.digest('base64url');
-  return `${header}.${body}.${sig}`;
+  const signingInput = `${header}.${body}`;
+
+  if (material.alg === 'EdDSA' && material.privateKey) {
+    const sig = crypto.sign(null, Buffer.from(signingInput, 'utf8'), material.privateKey).toString('base64url');
+    return `${signingInput}.${sig}`;
+  }
+  if (material.alg === 'ES256' && material.privateKey) {
+    const sig = crypto
+      .sign('sha256', Buffer.from(signingInput, 'utf8'), { key: material.privateKey, dsaEncoding: 'ieee-p1363' })
+      .toString('base64url');
+    return `${signingInput}.${sig}`;
+  }
+  if (!material.hmacSecret) {
+    throw new Error('HS256 signing requires a signing secret >= 32 chars.');
+  }
+  const sig = crypto.createHmac('sha256', material.hmacSecret).update(signingInput).digest('base64url');
+  return `${signingInput}.${sig}`;
 }
 
 function resolveGitCommitSha(startPath: string): string | undefined {
@@ -143,8 +288,7 @@ function computeToolsManifestHash(tools: McpToolDefinition[]): string {
 
 function tryLoadVerifiedPrecomputedSummary(
   resolvedTarget: string,
-  signingSecret: string,
-  isEphemeralDemoSignature: boolean
+  material: ResolvedSigningMaterial
 ): { summary: SuiteSummary; manifestHash: string } | null {
   if (!fs.existsSync(resolvedTarget) || !fs.statSync(resolvedTarget).isFile() || !resolvedTarget.endsWith('.json')) {
     return null;
@@ -169,7 +313,8 @@ function tryLoadVerifiedPrecomputedSummary(
     return null;
   }
 
-  if (isEphemeralDemoSignature || !signingSecret || signingSecret.length < 32) {
+  const signingSecret = material.hmacSecret || process.env.TOOLVETO_SIGNING_SECRET || '';
+  if (material.isEphemeralDemo || (!signingSecret && !material.publicKey)) {
     throw new Error(
       'Refusing to sign unauthenticated precomputed SuiteSummary JSON without a verified cryptographic signature or HMAC.'
     );
@@ -184,12 +329,25 @@ function tryLoadVerifiedPrecomputedSummary(
     const parts = parsed.jws.trim().split('.');
     if (parts.length === 3) {
       const [hB64, pB64, sB64] = parts;
-      const expectedSig = crypto.createHmac('sha256', signingSecret).update(`${hB64}.${pB64}`).digest('base64url');
-      const sigBuf = Buffer.from(sB64);
-      const expBuf = Buffer.from(expectedSig);
-      if (sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf)) {
-        const jwsHeader = JSON.parse(Buffer.from(hB64, 'base64url').toString('utf-8'));
-        const jwsPayload = JSON.parse(Buffer.from(pB64, 'base64url').toString('utf-8'));
+      const jwsHeader = JSON.parse(Buffer.from(hB64, 'base64url').toString('utf-8'));
+      const jwsPayload = JSON.parse(Buffer.from(pB64, 'base64url').toString('utf-8'));
+      let sigOk = false;
+      if (jwsHeader?.alg === 'HS256' && signingSecret.length >= 32) {
+        const expectedSig = crypto.createHmac('sha256', signingSecret).update(`${hB64}.${pB64}`).digest('base64url');
+        const sigBuf = Buffer.from(sB64);
+        const expBuf = Buffer.from(expectedSig);
+        sigOk = sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+      } else if (jwsHeader?.alg === 'EdDSA' && material.publicKey) {
+        sigOk = crypto.verify(null, Buffer.from(`${hB64}.${pB64}`, 'utf8'), material.publicKey, Buffer.from(sB64, 'base64url'));
+      } else if (jwsHeader?.alg === 'ES256' && material.publicKey) {
+        sigOk = crypto.verify(
+          'sha256',
+          Buffer.from(`${hB64}.${pB64}`, 'utf8'),
+          { key: material.publicKey, dsaEncoding: 'ieee-p1363' },
+          Buffer.from(sB64, 'base64url')
+        );
+      }
+      if (sigOk) {
         const nowSec = Math.floor(Date.now() / 1000);
         const expValid =
           typeof jwsPayload?.exp === 'number' &&
@@ -218,7 +376,6 @@ function tryLoadVerifiedPrecomputedSummary(
         const countMatches =
           typeof jwsPayload?.resultsCount === 'number' && jwsPayload.resultsCount === parsed.results.length;
         if (
-          jwsHeader?.alg === 'HS256' &&
           expValid &&
           jwsPayload?.score === parsed.score &&
           String(jwsPayload?.tier) === String(parsed.tier) &&
@@ -233,7 +390,7 @@ function tryLoadVerifiedPrecomputedSummary(
         }
       }
     }
-  } else if (typeof parsed.hmac === 'string') {
+  } else if (typeof parsed.hmac === 'string' && signingSecret.length >= 32) {
     const canonicalSummary = canonicalizeJson({
       score: parsed.score,
       tier: parsed.tier,
@@ -261,7 +418,6 @@ function tryLoadVerifiedPrecomputedSummary(
   }
 
   const manifestHash = verifiedManifestHash || actualResultsDigest;
-
   return { summary: parsed as SuiteSummary, manifestHash };
 }
 
@@ -279,29 +435,32 @@ export async function evidenceCommand(
   const targetPath = rawTarget.replace(/^stdio:\/\//i, '');
   const resolvedTarget = targetPath.startsWith('http') ? targetPath : path.resolve(process.cwd(), targetPath);
 
-  let effectiveSecret = options.secret || process.env.TOOLVETO_SIGNING_SECRET || '';
-  let isEphemeralDemoSignature = false;
-
-  if (!effectiveSecret || effectiveSecret.length < 32) {
-    if (options.demo) {
-      effectiveSecret = crypto.randomBytes(32).toString('hex');
-      isEphemeralDemoSignature = true;
-    } else {
-      console.error(
-        `\n❌ Missing or short signing secret (>= 32 chars required):` +
-          `\n   export TOOLVETO_SIGNING_SECRET="$(openssl rand -base64 32)"` +
-          `\n   or pass --demo for a non-production preview attestation.\n`
-      );
-      process.exitCode = 1;
-      return;
-    }
+  let signingMaterial: ResolvedSigningMaterial | null = null;
+  try {
+    signingMaterial = resolveEvidenceSigningMaterial(options);
+  } catch (keyErr: any) {
+    console.error(`\n❌ Signing Key Error: ${keyErr?.message || String(keyErr)}\n`);
+    process.exitCode = 1;
+    return;
   }
 
+  if (!signingMaterial) {
+    console.error(
+      `\n❌ Missing signing credentials:` +
+        `\n   • Symmetric HS256: export TOOLVETO_SIGNING_SECRET="$(openssl rand -base64 32)"` +
+        `\n   • Asymmetric Ed25519 / ES256: pass --alg ed25519 --private-key <key.pem> (or set TOOLVETO_SIGNING_PRIVATE_KEY)` +
+        `\n   • Or pass --demo for a non-production preview attestation.\n`
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  const isEphemeralDemoSignature = signingMaterial.isEphemeralDemo;
   let client: McpClient | null = null;
 
   try {
     const precomputed = !targetPath.startsWith('http')
-      ? tryLoadVerifiedPrecomputedSummary(resolvedTarget, effectiveSecret, isEphemeralDemoSignature)
+      ? tryLoadVerifiedPrecomputedSummary(resolvedTarget, signingMaterial)
       : null;
     let summary: SuiteSummary | null = precomputed?.summary ?? null;
     let manifestHash = precomputed?.manifestHash ?? '';
@@ -317,7 +476,7 @@ export async function evidenceCommand(
       client = discovered.client;
 
       if (tools.length === 0) {
-        console.error(`\n❌ Error: No tools discovered at '${rawTarget}' for AIUC-1 compliance audit.`);
+        console.error(`\n❌ Error: No tools discovered at '${rawTarget}' for compliance evidence audit.`);
         console.error(`Please provide a valid MCP server or tool manifest, or pass --demo for demonstration mode.\n`);
         process.exitCode = 1;
         return;
@@ -336,34 +495,51 @@ export async function evidenceCommand(
 
     const commitSha = resolveGitCommitSha(targetPath.startsWith('http') ? process.cwd() : resolvedTarget);
 
-    // Map checks to compliance controls (honest NOT_APPLICABLE when 0 checks apply)
+    // Evaluate AIUC-1 / OWASP and granular AICPA SOC 2 (TQA 9561 + 2027 TSC) controls
+    const aiucEvaluations = evaluateComplianceControls(summary.results, AIUC1_CONTROL_MAP);
+    const soc2Evaluations = evaluateComplianceControls(summary.results, SOC2_AI_CONTROL_MAP);
+
+    const formats = String(format || 'aiuc1')
+      .split(',')
+      .map((f) => f.trim().toLowerCase())
+      .filter(Boolean);
+
+    const isSoc2Only = formats.includes('soc2') && !formats.includes('aiuc1') && !formats.includes('soc2-aiuc1') && !formats.includes('owasp');
+    const isSoc2Combined = formats.includes('soc2-aiuc1') || (formats.includes('soc2') && (formats.includes('aiuc1') || formats.includes('owasp')));
+    const isOscal = formats.includes('oscal');
+
     const controlEvaluations: Record<
       string,
-      { title: string; status: ControlStatus; passedChecks: string[]; failedChecks: string[] }
+      { title: string; status: ControlStatus; passedChecks: string[]; failedChecks: string[]; warnedChecks?: string[]; criterion?: string; framework?: string }
     > = {};
 
-    for (const [controlId, meta] of Object.entries(AIUC1_CONTROL_MAP)) {
-      const relevantResults = summary.results.filter((r) => meta.checks.includes(r.checkId));
-      const passed = relevantResults.filter((r) => r.status === 'PASS').map((r) => r.checkId);
-      const failed = relevantResults.filter((r) => r.status === 'FAIL').map((r) => r.checkId);
+    const includeAiuc = !isSoc2Only;
+    const includeSoc2 = isSoc2Only || isSoc2Combined || isOscal || formats.includes('json');
 
-      let status: ControlStatus;
-      if (relevantResults.length === 0) {
-        status = 'NOT_APPLICABLE';
-      } else if (failed.length > 0) {
-        status = relevantResults.some((r) => r.status === 'FAIL' && r.severity === 'CRITICAL') ? 'NON_COMPLIANT' : 'AT_RISK';
-      } else if (passed.length > 0) {
-        status = 'COMPLIANT';
-      } else {
-        status = 'NOT_APPLICABLE';
+    if (includeAiuc) {
+      for (const [id, ev] of Object.entries(aiucEvaluations)) {
+        controlEvaluations[id] = {
+          title: ev.title,
+          status: ev.status,
+          passedChecks: ev.passedChecks,
+          failedChecks: ev.failedChecks,
+          ...(ev.warnedChecks.length > 0 ? { warnedChecks: ev.warnedChecks } : {}),
+          framework: ev.framework,
+        };
       }
-
-      controlEvaluations[controlId] = {
-        title: meta.title,
-        status,
-        passedChecks: passed,
-        failedChecks: failed,
-      };
+    }
+    if (includeSoc2) {
+      for (const [id, ev] of Object.entries(soc2Evaluations)) {
+        controlEvaluations[id] = {
+          title: ev.title,
+          status: ev.status,
+          passedChecks: ev.passedChecks,
+          failedChecks: ev.failedChecks,
+          ...(ev.warnedChecks.length > 0 ? { warnedChecks: ev.warnedChecks } : {}),
+          criterion: ev.criterion,
+          framework: ev.framework,
+        };
+      }
     }
 
     const preventedDoubleCharges = summary.results.filter(
@@ -379,9 +555,11 @@ export async function evidenceCommand(
     const nowSec = Math.floor(Date.now() / 1000);
     const resultsDigest =
       'sha256:' + crypto.createHash('sha256').update(canonicalizeJson(summary.results)).digest('hex');
+    const subjectLabel = targetPath.startsWith('http') ? targetPath : path.basename(resolvedTarget) || 'mcp-server';
+
     const attestationPayload: Record<string, unknown> = {
       iss: 'toolveto-evidence-engine',
-      sub: targetPath.startsWith('http') ? targetPath : path.basename(resolvedTarget) || 'mcp-server',
+      sub: subjectLabel,
       aud: 'ciso-compliance-review',
       iat: nowSec,
       exp: nowSec + validityDays * 86400,
@@ -394,8 +572,11 @@ export async function evidenceCommand(
       fatalVetoTriggered: Boolean(summary.fatalVetoTriggered),
       demo: isEphemeralDemoSignature,
       resultsCount: summary.results.length,
+      signatureAlgorithm: signingMaterial.alg,
+      frameworks: includeSoc2 && includeAiuc ? ['SOC2-Readiness', 'AIUC-1', 'OWASP-AGENTIC'] : includeSoc2 ? ['SOC2-Readiness'] : ['AIUC-1', 'OWASP-AGENTIC'],
       ...(isEphemeralDemoSignature ? { mode: 'DEMO_PREVIEW_EPHEMERAL_KEY' } : {}),
       controls: controlEvaluations,
+      ...(includeSoc2 ? { soc2Controls: soc2Evaluations } : {}),
       roi: {
         preventedDoubleCharges,
         estimatedSavingsUsd,
@@ -403,42 +584,106 @@ export async function evidenceCommand(
       },
     };
 
-    const jws = signAttestationJws(
-      attestationPayload,
-      isEphemeralDemoSignature ? 'toolveto-ephemeral-preview' : options.keyId,
-      effectiveSecret
-    );
+    const jws = signAttestationJwsWithMaterial(attestationPayload, signingMaterial);
 
-    const formats = String(format || 'aiuc1')
-      .split(',')
-      .map((f) => f.trim().toLowerCase())
-      .filter(Boolean);
+    if (options.emitPublicKey && signingMaterial.publicKeyJwk) {
+      const pubOut = path.resolve(process.cwd(), options.emitPublicKey);
+      fs.mkdirSync(path.dirname(pubOut), { recursive: true });
+      fs.writeFileSync(pubOut, JSON.stringify(signingMaterial.publicKeyJwk, null, 2), 'utf8');
+    }
 
-    if (formats.includes('json') && formats.length === 1) {
-      const output = JSON.stringify({ ...attestationPayload, validityDays, jws }, null, 2);
+    if (isOscal) {
+      const oscalDoc = buildOscalAssessmentResults({
+        subject: subjectLabel,
+        score: summary.score,
+        tier: String(summary.tier),
+        commitSha,
+        manifestHash,
+        resultsDigest,
+        jws,
+        signatureAlgorithm: signingMaterial.alg,
+        controls: controlEvaluations,
+        validityDays,
+      });
+      const output = JSON.stringify(
+        {
+          ...oscalDoc,
+          ...(signingMaterial.publicKeyJwk ? { publicKeyJwk: signingMaterial.publicKeyJwk } : {}),
+        },
+        null,
+        2
+      );
       if (options.output) {
         fs.mkdirSync(path.dirname(path.resolve(process.cwd(), options.output)), { recursive: true });
         fs.writeFileSync(options.output, output);
-        console.log(`\n✅ Evidence packet written to ${options.output}\n`);
+        console.log(`\n✅ OSCAL 1.1.2 evidence packet (${signingMaterial.alg}) written to ${options.output}\n`);
       } else {
         console.log(output);
       }
       return;
     }
 
+    const wantsJsonOutput =
+      formats.includes('json') || Boolean(options.output && options.output.toLowerCase().endsWith('.json'));
+    if (wantsJsonOutput) {
+      const output = JSON.stringify(
+        {
+          ...attestationPayload,
+          ...(includeSoc2
+            ? {
+                soc2Readiness: {
+                  framing: 'SOC2-Readiness',
+                  notice:
+                    'Automated pre-deployment SOC 2 readiness evidence mapping aligned to AICPA TQA 9561 & 2027 TSC Exposure Draft. Supports CPA audit documentation; does not constitute an independent CPA opinion.',
+                },
+              }
+            : {}),
+          validityDays,
+          jws,
+          attestationJws: jws,
+          ...(signingMaterial.publicKeyJwk ? { publicKeyJwk: signingMaterial.publicKeyJwk } : {}),
+        },
+        null,
+        2
+      );
+      if (options.output) {
+        fs.mkdirSync(path.dirname(path.resolve(process.cwd(), options.output)), { recursive: true });
+        fs.writeFileSync(options.output, output);
+        console.log(`\n✅ Evidence packet (${signingMaterial.alg}) written to ${options.output}\n`);
+      } else {
+        console.log(output);
+      }
+      return;
+    }
+
+    const standardLabel = isSoc2Combined
+      ? 'AICPA SOC 2 AI Readiness (TQA 9561 / 2027 TSC) + AIUC-1 & OWASP Agentic'
+      : isSoc2Only
+        ? 'AICPA SOC 2 AI Readiness (TQA 9561 / 2027 TSC Exposure Draft)'
+        : formats.includes('owasp')
+          ? 'OWASP Agentic Top 10 & AIUC-1'
+          : 'AIUC-1 (Agentic AI Interoperability & Safety)';
+
+    const sectionTitle = isSoc2Combined
+      ? '--- SOC 2 (TQA 9561 / 2027 TSC) + AIUC-1 & OWASP CONTROL ATTESTATIONS ---'
+      : isSoc2Only
+        ? '--- AICPA SOC 2 AI READINESS CRITERION ATTESTATIONS (TQA 9561 / 2027 TSC) ---'
+        : '--- AIUC-1 & OWASP AGENTIC CONTROL ATTESTATIONS ---';
+
     const cert = `
 ================================================================================
            TOOLVETO CISO COMPLIANCE EVIDENCE PACKET
-           Standard: ${formats.includes('owasp') ? 'OWASP Agentic Top 10 & AIUC-1' : 'AIUC-1 (Agentic AI Interoperability & Safety)'}${isEphemeralDemoSignature ? '\n           Mode: NON-PRODUCTION DEMO PREVIEW (Ephemeral Key)' : ''}
+           Standard: ${standardLabel}${isEphemeralDemoSignature ? '\n           Mode: NON-PRODUCTION DEMO PREVIEW (Ephemeral Key)' : ''}
 ================================================================================
 
 Target Component:       ${rawTarget}
 Certification Tier:     ${String(summary.tier).toUpperCase()} (${summary.score}/100)
-Evaluation Timestamp:   ${new Date().toISOString()}
+${commitSha ? `Git Commit SHA:         ${commitSha}\n` : ''}Evaluation Timestamp:   ${new Date().toISOString()}
 Validity Window:        ${validityDays} Days (Valid until ${new Date(Date.now() + validityDays * 86400000).toISOString().split('T')[0]})
-Cryptographic Attest:   RFC 7515 Detached JWS (HS256)
+Cryptographic Attest:   RFC 7515 Detached JWS (${signingMaterial.alg}, kid=${signingMaterial.keyId})
+Compliance Framing:     Automated pre-deployment readiness evidence (supports CPA audit; not a CPA opinion)
 
---- AIUC-1 & OWASP AGENTIC CONTROL ATTESTATIONS ---
+${sectionTitle}
 
 ${Object.entries(controlEvaluations)
   .map(([id, ctrl]) => {
@@ -462,18 +707,18 @@ ${Object.entries(controlEvaluations)
 • Estimated Direct Capital Protected: $${estimatedSavingsUsd.toLocaleString()} USD
 • Context Tokens Shielded:            ${tokensSaved.toLocaleString()} tokens
 
---- CRYPTOGRAPHIC JWS ATTESTATION SIGNATURE ---
+--- CRYPTOGRAPHIC JWS ATTESTATION SIGNATURE (${signingMaterial.alg}) ---
 ${jws}
 ================================================================================
 Verify online at: https://toolveto.ai/verify or via:
-  toolveto verify "${jws}"
+  toolveto verify "${jws}"${signingMaterial.alg !== 'HS256' ? ' --public-key <public-key.jwk>' : ''}
 ================================================================================
 `;
 
     if (options.output) {
       fs.mkdirSync(path.dirname(path.resolve(process.cwd(), options.output)), { recursive: true });
       fs.writeFileSync(options.output, cert);
-      console.log(`\n✅ Evidence packet written to ${options.output}\n`);
+      console.log(`\n✅ Evidence packet (${signingMaterial.alg}) written to ${options.output}\n`);
     } else {
       console.log(cert);
     }

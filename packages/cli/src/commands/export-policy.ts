@@ -1,12 +1,24 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import {
   analyzeToxicFlow,
   computeToolDefinitionHash,
+  canonicalizeJson,
+  runSuiteOnTools,
+  SOC2_AI_CONTROL_MAP,
+  evaluateComplianceControls,
   type McpToolDefinition,
+  type SuiteSummary,
 } from '@toolveto/core';
 import { discoverToolsFromTarget } from '../discovery.js';
 import { notifyOnboardingStep } from '../telemetry.js';
+import {
+  AIUC1_CONTROL_MAP,
+  resolveEvidenceSigningMaterial,
+  signAttestationJwsWithMaterial,
+} from './evidence.js';
 
 export interface ExportPolicyOptions {
   format?:
@@ -27,6 +39,20 @@ export interface ExportPolicyOptions {
   allowExec?: boolean;
   apiUrl?: string;
   licenseKey?: string;
+  evidence?: string;
+  secret?: string;
+  privateKey?: string;
+  alg?: string;
+}
+
+export interface WeaveProofGenomeOptions {
+  commitSha?: string;
+  evidenceFile?: string;
+  summary?: SuiteSummary;
+  signingSecret?: string;
+  privateKey?: string;
+  alg?: string;
+  targetDir?: string;
 }
 
 const DEMO_POLICY_TOOLS: McpToolDefinition[] = [
@@ -242,7 +268,33 @@ permit (
   return blocks.join('\n') + '\n';
 }
 
-export function generateWeaveProofGenomeManifest(tools: McpToolDefinition[]): string {
+function resolveGenomeCommitSha(targetDir?: string): string | undefined {
+  const envSha = (process.env.GITHUB_SHA || process.env.CI_COMMIT_SHA || '').trim();
+  if (envSha) return envSha;
+  try {
+    const cwd =
+      targetDir && fs.existsSync(targetDir)
+        ? fs.statSync(targetDir).isDirectory()
+          ? targetDir
+          : path.dirname(targetDir)
+        : process.cwd();
+    const sha = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 2000,
+    }).trim();
+    if (/^[0-9a-f]{7,40}$/i.test(sha)) return sha;
+  } catch {
+    // Not in git repo
+  }
+  return undefined;
+}
+
+export function generateWeaveProofGenomeManifest(
+  tools: McpToolDefinition[],
+  options: WeaveProofGenomeOptions = {}
+): string {
   const toxicAnalysis = analyzeToxicFlow(tools);
   const untrustedIngestSet = new Set(toxicAnalysis.untrustedIngestTools.map((t) => t.toolName));
   const egressSet = new Set(toxicAnalysis.externalEgressTools.map((t) => t.toolName));
@@ -275,15 +327,122 @@ export function generateWeaveProofGenomeManifest(tools: McpToolDefinition[]): st
     };
   });
 
+  // Build unified CI -> Runtime SOC 2 + AIUC-1 pre-deploy attestation chain for WeaveProof binders
+  const perToolHashes: Record<string, string> = {};
+  for (const entry of [...toolEntries].sort((a, b) => a.toolName.localeCompare(b.toolName))) {
+    perToolHashes[entry.toolName] = entry.canonicalSha256.replace(/^sha256:/, '');
+  }
+  const manifestHash = 'sha256:' + crypto.createHash('sha256').update(canonicalizeJson(perToolHashes)).digest('hex');
+
+  let loadedEvidence: Record<string, any> | null = null;
+  if (options.evidenceFile && fs.existsSync(options.evidenceFile)) {
+    try {
+      loadedEvidence = JSON.parse(fs.readFileSync(options.evidenceFile, 'utf8'));
+    } catch {
+      loadedEvidence = null;
+    }
+  }
+
+  const suiteSummary = options.summary || runSuiteOnTools(options.targetDir || 'weaveproof-genome', tools);
+  const resultsDigest =
+    (typeof loadedEvidence?.resultsDigest === 'string' && loadedEvidence.resultsDigest) ||
+    'sha256:' + crypto.createHash('sha256').update(canonicalizeJson(suiteSummary.results)).digest('hex');
+  const commitSha =
+    options.commitSha ||
+    (typeof loadedEvidence?.commit === 'string' ? loadedEvidence.commit : undefined) ||
+    resolveGenomeCommitSha(options.targetDir);
+
+  const aiucEval = evaluateComplianceControls(suiteSummary.results, AIUC1_CONTROL_MAP);
+  const soc2Eval = evaluateComplianceControls(suiteSummary.results, SOC2_AI_CONTROL_MAP);
+
+  const aiucValues = Object.values(aiucEval);
+  const soc2Values = Object.values(soc2Eval);
+  const aiucPassCount = aiucValues.filter((c) => c.status === 'COMPLIANT').length;
+  const aiucFailCount = aiucValues.filter((c) => c.status === 'NON_COMPLIANT' || c.status === 'AT_RISK').length;
+  const soc2PassCount = soc2Values.filter((c) => c.status === 'COMPLIANT').length;
+  const soc2FailCount = soc2Values.filter((c) => c.status === 'NON_COMPLIANT' || c.status === 'AT_RISK').length;
+
+  let jws: string | undefined = typeof loadedEvidence?.jws === 'string' ? loadedEvidence.jws : undefined;
+  let signatureAlgorithm: string | undefined =
+    typeof loadedEvidence?.signatureAlgorithm === 'string' ? loadedEvidence.signatureAlgorithm : undefined;
+
+  if (!jws) {
+    try {
+      const mat = resolveEvidenceSigningMaterial({
+        secret: options.signingSecret,
+        privateKey: options.privateKey,
+        alg: options.alg,
+      });
+      if (mat) {
+        const nowSec = Math.floor(Date.now() / 1000);
+        jws = signAttestationJwsWithMaterial(
+          {
+            iss: 'toolveto-evidence-engine',
+            sub: 'weaveproof-genome/v1',
+            iat: nowSec,
+            exp: nowSec + 90 * 86400,
+            ...(commitSha ? { commit: commitSha } : {}),
+            manifestHash,
+            resultsDigest,
+            score: suiteSummary.score,
+            tier: suiteSummary.tier,
+            fatalVetoTriggered: Boolean(suiteSummary.fatalVetoTriggered),
+            soc2PassCount,
+            aiuc1PassCount: aiucPassCount,
+          },
+          mat
+        );
+        signatureAlgorithm = mat.alg;
+      }
+    } catch {
+      // Fall back to unsigned static preDeployAttestation when no key is configured
+    }
+  }
+
+  const preDeployAttestation = {
+    schema: 'toolveto-predeploy-attestation/v1',
+    ...(commitSha ? { commit: commitSha } : {}),
+    manifestHash,
+    resultsDigest,
+    score: typeof loadedEvidence?.score === 'number' ? loadedEvidence.score : suiteSummary.score,
+    tier: typeof loadedEvidence?.tier === 'string' ? loadedEvidence.tier : suiteSummary.tier,
+    fatalVetoTriggered:
+      typeof loadedEvidence?.fatalVetoTriggered === 'boolean'
+        ? loadedEvidence.fatalVetoTriggered
+        : Boolean(suiteSummary.fatalVetoTriggered),
+    aiuc1: {
+      passCount: aiucPassCount,
+      failCount: aiucFailCount,
+      totalControls: aiucValues.length,
+    },
+    soc2: {
+      framing: 'SOC2-Readiness (AICPA TQA 9561 / 2027 TSC)',
+      passCount: soc2PassCount,
+      failCount: soc2FailCount,
+      totalControls: soc2Values.length,
+      cc8_1Status: soc2Eval['SOC2-CC8.1']?.status || 'NOT_APPLICABLE',
+      cc9_2Status: soc2Eval['SOC2-CC9.2']?.status || 'NOT_APPLICABLE',
+      cc6_8Status: soc2Eval['SOC2-CC6.8']?.status || 'NOT_APPLICABLE',
+      criteria: Object.fromEntries(
+        Object.entries(soc2Eval).map(([k, v]) => [k, { status: v.status, passed: v.passedChecks.length, failed: v.failedChecks.length }])
+      ),
+    },
+    signed: Boolean(jws),
+    ...(signatureAlgorithm ? { signatureAlgorithm } : {}),
+    ...(jws ? { jws } : {}),
+  };
+
   const manifest = {
     schemaVersion: 'weaveproof-genome/v1',
     protocolTarget: 'MCP-2026-07-28-Stateless-Core',
     exportedBy: 'toolveto',
     exportedAt: new Date().toISOString(),
     portfolioHandoff: {
-      ciGatekeeper: 'ToolVeto (D1-D5 Pre-Merge & IDE Config Certification)',
-      runtimeControlPlane: 'WeaveProof Gateway (Context Slicing + Lease-Fenced HITL + WeaveDigest)',
+      ciGatekeeper: 'ToolVeto (Pre-Deploy CC6.8 Shadow AI, CC8.1 CI Gate, CC9.2 Vendor Risk & AIUC-1)',
+      runtimeControlPlane:
+        'WeaveProof Gateway (CC6.1-6.6 Slicing/OBO/DLP, CC7.2-7.3 ASTI + 2-of-2 HITL, PI1.2-1.4 @clamp, C1.1-1.2 Zero-Egress)',
     },
+    preDeployAttestation,
     toxicFlowSummary: {
       lethalTrifectaDetected: toxicAnalysis.lethalTrifectaDetected,
       riskLevel: toxicAnalysis.riskLevel,
@@ -698,7 +857,13 @@ export async function exportPolicyCommand(
     format === 'opa' || format === 'rego'
       ? generateOpaRegoPolicy(tools)
       : format === 'weaveproof-genome' || format === 'genome'
-        ? generateWeaveProofGenomeManifest(tools)
+        ? generateWeaveProofGenomeManifest(tools, {
+            evidenceFile: options.evidence,
+            signingSecret: options.secret,
+            privateKey: options.privateKey,
+            alg: options.alg,
+            targetDir: target,
+          })
         : format === 'weaveproof'
           ? generateWeaveProofCedarPolicy(tools)
           : isOpenShellFormat
