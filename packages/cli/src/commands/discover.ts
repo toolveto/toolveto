@@ -531,11 +531,20 @@ export function scanLocalMcpConfigs(options: DiscoverOptions = {}): DiscoverRepo
           '--security-opt', '--device', '--tmpfs', '--shm-size', '--cidfile', '--pid',
           '--ipc', '--ulimit', '--log-driver', '--log-opt', '--header', '-H',
         ]);
+        const inspectContainerImage = (img: string): boolean => {
+          if (/@sha256:[a-f0-9]{16,}/i.test(img)) return false;
+          const lastSeg = img.slice(img.lastIndexOf('/') + 1);
+          if (!lastSeg.includes(':')) return true; // Implicit :latest
+          return /:latest$/i.test(lastSeg);
+        };
         for (; idx < args.length; idx++) {
           const tok = args[idx].trim();
           if (!tok) continue;
           if (tok === '--') {
-            idx += 1;
+            for (let j = idx + 1; j < args.length; j++) {
+              const afterDash = args[j].trim();
+              if (afterDash) return inspectContainerImage(afterDash);
+            }
             break;
           }
           if (tok.startsWith('-')) {
@@ -545,10 +554,7 @@ export function scanLocalMcpConfigs(options: DiscoverOptions = {}): DiscoverRepo
             continue;
           }
           // First positional token after `run` flags is the container image reference
-          if (/@sha256:[a-f0-9]{16,}/i.test(tok)) return false;
-          const lastSeg = tok.slice(tok.lastIndexOf('/') + 1);
-          if (!lastSeg.includes(':')) return true; // Implicit :latest
-          return /:latest$/i.test(lastSeg);
+          return inspectContainerImage(tok);
         }
         return /:latest\b/i.test(fullRaw);
       })();

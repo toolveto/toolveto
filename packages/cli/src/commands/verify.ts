@@ -37,11 +37,7 @@ function resolveAsymmetricPublicKey(
   }
 
   const trimmed = raw.trim();
-  const isPlainTextStatusLineStart =
-    /^\[\s*(?:✅|❌|⚠️|➖|ℹ️)?\s*(?:COMPLIANT|NON[-_\s]COMPLIANT|AT[-_\s]RISK|PARTIAL|NOT[-_\s]APPLICABLE|NOT[-_\s]EVALUATED)\s*\]/i.test(
-      trimmed
-    );
-  if (trimmed.startsWith('{') || (trimmed.startsWith('[') && !isPlainTextStatusLineStart)) {
+  if (trimmed.startsWith('{')) {
     const parsed = JSON.parse(trimmed);
     if (expectedKid && typeof parsed.kid === 'string' && parsed.kid !== expectedKid) {
       return null;
@@ -460,11 +456,16 @@ function verifyCertificateWrapperClaims(rawFileContent: string, payload: Record<
         const resultsArr = Array.isArray(oscal.results) ? oscal.results : [];
         for (const resItem of resultsArr) {
           for (const finding of Array.isArray(resItem?.findings) ? resItem.findings : []) {
-            const tid = String(finding?.target?.['target-id'] || '').toLowerCase();
-            const titlePrefix = String(finding?.title || '').split(/\s+[—-]\s+/)[0]?.trim().toLowerCase();
+            const tid = String(finding?.target?.['target-id'] || '').trim().toLowerCase();
+            const titleRaw = String(finding?.title || '').trim();
+            const titleTokenMatch = titleRaw.match(/^([A-Za-z0-9_.-]+)(?:\s*[:—|(-]|\s|$)/);
+            const titlePrefix = titleTokenMatch ? titleTokenMatch[1].toLowerCase() : '';
             const actualState = String(finding?.target?.status?.state || '').toLowerCase();
             const titleCanonical = titlePrefix ? canonicalControlKey.get(titlePrefix) : undefined;
             const tidCanonical = tid ? canonicalControlKey.get(tid) : undefined;
+            if (tid && !tidCanonical) {
+              return `OSCAL finding '${finding?.title || tid}' has unrecognized target-id '${tid}' absent from signed JWS controls`;
+            }
             if (titleCanonical && tidCanonical && titleCanonical !== tidCanonical) {
               return `OSCAL finding '${finding?.title || tid}' title control (${titleCanonical}) does not match target-id control (${tidCanonical})`;
             }

@@ -624,26 +624,50 @@ describe('CLI SOC 2 AI Evidence Suite & RSI Round 1 Security Regression Tests', 
       await verifyCommand(undefined, { file: badOscalPath, publicKey: edPubPath });
       assert.equal(process.exitCode, 1, 'Truthy non-object wrapper["assessment-results"] must fail closed');
 
-      // 11. R5-P2-1: OSCAL finding with mismatched title control vs target-id control MUST fail closed
+      // 11. R5-P2-1 & R6-P2-1: OSCAL finding with mismatched title vs target-id (incl. colon separator) or unrecognized target-id MUST fail closed
       const mismatchedOscal = JSON.parse(fs.readFileSync(oscalCertPath, 'utf8'));
       const findingsArr = mismatchedOscal['assessment-results'].results[0].findings;
       const compliantFinding = findingsArr.find((f: any) => f.target?.status?.state === 'satisfied');
       const otherFinding = findingsArr.find((f: any) => f !== compliantFinding);
-      if (compliantFinding && otherFinding) {
-        findingsArr.push({
-          ...compliantFinding,
-          uuid: '00000000-0000-4000-8000-000000009999',
-          target: {
-            ...compliantFinding.target,
-            'target-id': otherFinding.target['target-id'],
-          },
-        });
-        const mismatchOscalPath = path.join(tmpDir, 'mismatch-oscal.json');
-        fs.writeFileSync(mismatchOscalPath, JSON.stringify(mismatchedOscal, null, 2), 'utf8');
-        process.exitCode = 0;
-        await verifyCommand(undefined, { file: mismatchOscalPath, publicKey: edPubPath });
-        assert.equal(process.exitCode, 1, 'OSCAL finding with mismatched title vs target-id must fail closed');
-      }
+      assert.ok(compliantFinding && otherFinding, 'Expected compliant and non-compliant OSCAL findings for mismatch test');
+      findingsArr.push({
+        ...compliantFinding,
+        uuid: '00000000-0000-4000-8000-000000009999',
+        target: {
+          ...compliantFinding.target,
+          'target-id': otherFinding.target['target-id'],
+        },
+      });
+      const mismatchOscalPath = path.join(tmpDir, 'mismatch-oscal.json');
+      fs.writeFileSync(mismatchOscalPath, JSON.stringify(mismatchedOscal, null, 2), 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: mismatchOscalPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'OSCAL finding with mismatched title vs target-id must fail closed');
+
+      // Colon separator title mismatch & unrecognized target-id
+      const colonMismatchOscal = JSON.parse(fs.readFileSync(oscalCertPath, 'utf8'));
+      const colonFindings = colonMismatchOscal['assessment-results'].results[0].findings;
+      const cTarget = colonFindings.find((f: any) => f.target?.status?.state === 'satisfied');
+      const cOther = colonFindings.find((f: any) => f !== cTarget);
+      colonFindings.push({
+        ...cTarget,
+        uuid: '00000000-0000-4000-8000-000000009998',
+        title: `${String(cTarget.title).split(/\s+[—-]\s+/)[0]}: Spoofed Colon Title`,
+        target: { ...cTarget.target, 'target-id': cOther.target['target-id'] },
+      });
+      const colonMismatchPath = path.join(tmpDir, 'colon-mismatch-oscal.json');
+      fs.writeFileSync(colonMismatchPath, JSON.stringify(colonMismatchOscal, null, 2), 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: colonMismatchPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'OSCAL finding with colon-separated title mismatch must fail closed');
+
+      const fakeTidOscal = JSON.parse(fs.readFileSync(oscalCertPath, 'utf8'));
+      fakeTidOscal['assessment-results'].results[0].findings[0].target['target-id'] = 'FAKE-UNSIGNED-CTRL-99';
+      const fakeTidPath = path.join(tmpDir, 'fake-tid-oscal.json');
+      fs.writeFileSync(fakeTidPath, JSON.stringify(fakeTidOscal, null, 2), 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: fakeTidPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'OSCAL finding with unrecognized target-id must fail closed');
 
       // 12. R5-P2-1 (Track 2): Cloud array-form payload.controls verified cleanly by CLI verifyCommand
       const edPubJwk = JSON.parse(fs.readFileSync(edPubPath, 'utf8'));
@@ -697,6 +721,8 @@ describe('CLI SOC 2 AI Evidence Suite & RSI Round 1 Security Regression Tests', 
           mcpServers: {
             bearerSrv: { command: 'node', args: ['server.js', '--bearer=CustomOpaqueToken123'] },
             untaggedDocker: { command: 'docker', args: ['run', '-i', '--rm', 'mcp/postgres'] },
+            doubleDashUntagged: { command: 'docker', args: ['run', '--rm', '--', 'mcp/postgres'] },
+            doubleDashPinned: { command: 'docker', args: ['run', '--rm', '--', 'mcp/postgres:1.2.3'] },
             podmanLatest: { command: 'podman', args: ['run', '--rm', 'ghcr.io/org/mcp:latest'] },
             pinnedDocker: { command: 'docker', args: ['run', '-i', '--rm', '-e', 'NODE_ENV=production', 'ghcr.io/org/mcp:1.2.3'] },
             digestDocker: { command: 'docker', args: ['run', '-i', '--rm', 'ghcr.io/org/mcp@sha256:0123456789abcdef0123456789abcdef'] },
@@ -713,6 +739,16 @@ describe('CLI SOC 2 AI Evidence Suite & RSI Round 1 Security Regression Tests', 
       assert.equal(bearerSrv?.commandSignature.includes('CustomOpaqueToken123'), false, '--bearer= must be scrubbed');
       assert.equal(bearerSrv?.hasPlaintextSecret, true, '--bearer= must flag hasPlaintextSecret');
       assert.equal(untaggedDocker?.hasFloatingLatest, true, 'Untagged docker run image must flag hasFloatingLatest');
+      assert.equal(
+        discR5.servers.find((s) => s.serverName === 'doubleDashUntagged')?.hasFloatingLatest,
+        true,
+        'Untagged docker image after `--` must flag hasFloatingLatest'
+      );
+      assert.equal(
+        discR5.servers.find((s) => s.serverName === 'doubleDashPinned')?.hasFloatingLatest,
+        false,
+        'Pinned docker image after `--` must not flag hasFloatingLatest'
+      );
       assert.equal(podmanLatest?.hasFloatingLatest, true, 'podman run :latest must flag hasFloatingLatest');
       assert.equal(pinnedDocker?.hasFloatingLatest, false, 'Version-pinned docker image must not flag hasFloatingLatest');
       assert.equal(digestDocker?.hasFloatingLatest, false, 'Digest-pinned docker image must not flag hasFloatingLatest');
