@@ -37,7 +37,11 @@ function resolveAsymmetricPublicKey(
   }
 
   const trimmed = raw.trim();
-  if (trimmed.startsWith('{')) {
+  const isPlainTextStatusLineStart =
+    /^\[\s*(?:✅|❌|⚠️|➖|ℹ️)?\s*(?:COMPLIANT|NON[-_\s]COMPLIANT|AT[-_\s]RISK|PARTIAL|NOT[-_\s]APPLICABLE|NOT[-_\s]EVALUATED)\s*\]/i.test(
+      trimmed
+    );
+  if (trimmed.startsWith('{') || (trimmed.startsWith('[') && !isPlainTextStatusLineStart)) {
     const parsed = JSON.parse(trimmed);
     if (expectedKid && typeof parsed.kid === 'string' && parsed.kid !== expectedKid) {
       return null;
@@ -303,7 +307,11 @@ function verifyCertificateWrapperClaims(rawFileContent: string, payload: Record<
   if (!trimmed) return null;
   const signedControls = extractSignedControlsMap(payload);
 
-  if (trimmed.startsWith('{')) {
+  const isPlainTextStatusLineStart =
+    /^\[\s*(?:✅|❌|⚠️|➖|ℹ️)?\s*(?:COMPLIANT|NON[-_\s]COMPLIANT|AT[-_\s]RISK|PARTIAL|NOT[-_\s]APPLICABLE|NOT[-_\s]EVALUATED)\s*\]/i.test(
+      trimmed
+    );
+  if (trimmed.startsWith('{') || (trimmed.startsWith('[') && !isPlainTextStatusLineStart)) {
     let wrapper: Record<string, any>;
     try {
       const parsed = JSON.parse(trimmed);
@@ -353,6 +361,9 @@ function verifyCertificateWrapperClaims(rawFileContent: string, payload: Record<
       return `JSON wrapper commit does not match signed JWS payload commit`;
     }
     const oscal = wrapper['assessment-results'];
+    if (oscal !== undefined && (!oscal || typeof oscal !== 'object' || Array.isArray(oscal))) {
+      return `JSON wrapper['assessment-results'] has invalid non-object type (possible wrapper tampering)`;
+    }
     // Cross-check JSON wrapper control statuses (both controls and soc2Controls) against signed JWS controls
     if (signedControls) {
       const isNonOscalEvidenceWrapper =
@@ -433,13 +444,17 @@ function verifyCertificateWrapperClaims(rawFileContent: string, payload: Record<
         const signedEntries = Object.entries<any>(signedControls);
         const expectedStates = new Map<string, string>();
         const expectedRawStatus = new Map<string, string>();
+        const canonicalControlKey = new Map<string, string>();
         for (const [cid, pCtrl] of signedEntries) {
           const expectedState = pCtrl?.status === 'COMPLIANT' ? 'satisfied' : 'not-satisfied';
-          expectedStates.set(cid.toLowerCase(), expectedState);
-          expectedRawStatus.set(cid.toLowerCase(), String(pCtrl?.status || ''));
+          const lc = cid.toLowerCase();
+          expectedStates.set(lc, expectedState);
+          expectedRawStatus.set(lc, String(pCtrl?.status || ''));
+          canonicalControlKey.set(lc, cid);
           const stripped = cid.replace(/^SOC2-/i, '').toLowerCase();
           expectedStates.set(stripped, expectedState);
           expectedRawStatus.set(stripped, String(pCtrl?.status || ''));
+          canonicalControlKey.set(stripped, cid);
         }
         const matchedControlKeys = new Set<string>();
         const resultsArr = Array.isArray(oscal.results) ? oscal.results : [];
@@ -448,6 +463,11 @@ function verifyCertificateWrapperClaims(rawFileContent: string, payload: Record<
             const tid = String(finding?.target?.['target-id'] || '').toLowerCase();
             const titlePrefix = String(finding?.title || '').split(/\s+[—-]\s+/)[0]?.trim().toLowerCase();
             const actualState = String(finding?.target?.status?.state || '').toLowerCase();
+            const titleCanonical = titlePrefix ? canonicalControlKey.get(titlePrefix) : undefined;
+            const tidCanonical = tid ? canonicalControlKey.get(tid) : undefined;
+            if (titleCanonical && tidCanonical && titleCanonical !== tidCanonical) {
+              return `OSCAL finding '${finding?.title || tid}' title control (${titleCanonical}) does not match target-id control (${tidCanonical})`;
+            }
             const matchedKey = expectedStates.has(titlePrefix) ? titlePrefix : expectedStates.has(tid) ? tid : '';
             if (!matchedKey) {
               return `OSCAL finding '${finding?.title || tid}' does not correspond to any signed JWS control`;

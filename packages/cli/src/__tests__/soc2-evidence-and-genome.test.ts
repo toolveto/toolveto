@@ -603,6 +603,119 @@ describe('CLI SOC 2 AI Evidence Suite & RSI Round 1 Security Regression Tests', 
       assert.equal(hdrSrv?.commandSignature.includes('MyCustomHeaderSecret99'), false, 'Inline --header= secret must be scrubbed');
       assert.equal(hdrSrv?.hasPlaintextSecret, true, 'Inline --header= secret must flag hasPlaintextSecret');
       assert.equal(hdrSrv?.hasFloatingLatest, true, 'docker run :latest must flag hasFloatingLatest');
+
+      // 9. R5-P1-1: Top-level JSON array wrapper `[ { ...tampered... } ]` MUST fail closed
+      const arrayWrapperDoc = JSON.parse(fs.readFileSync(jsonCertPath, 'utf8'));
+      arrayWrapperDoc.score = 100;
+      arrayWrapperDoc.tier = 'PLATINUM';
+      const arrayWrapperPath = path.join(tmpDir, 'array-wrapper.json');
+      fs.writeFileSync(arrayWrapperPath, JSON.stringify([arrayWrapperDoc], null, 2), 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: arrayWrapperPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'Top-level JSON array wrapper must fail closed');
+
+      // 10. R5-P1-2: Truthy non-object wrapper["assessment-results"] MUST fail closed
+      const badOscalDoc = JSON.parse(fs.readFileSync(jsonCertPath, 'utf8'));
+      delete badOscalDoc.controls;
+      badOscalDoc['assessment-results'] = true;
+      const badOscalPath = path.join(tmpDir, 'bad-oscal-type.json');
+      fs.writeFileSync(badOscalPath, JSON.stringify(badOscalDoc, null, 2), 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: badOscalPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'Truthy non-object wrapper["assessment-results"] must fail closed');
+
+      // 11. R5-P2-1: OSCAL finding with mismatched title control vs target-id control MUST fail closed
+      const mismatchedOscal = JSON.parse(fs.readFileSync(oscalCertPath, 'utf8'));
+      const findingsArr = mismatchedOscal['assessment-results'].results[0].findings;
+      const compliantFinding = findingsArr.find((f: any) => f.target?.status?.state === 'satisfied');
+      const otherFinding = findingsArr.find((f: any) => f !== compliantFinding);
+      if (compliantFinding && otherFinding) {
+        findingsArr.push({
+          ...compliantFinding,
+          uuid: '00000000-0000-4000-8000-000000009999',
+          target: {
+            ...compliantFinding.target,
+            'target-id': otherFinding.target['target-id'],
+          },
+        });
+        const mismatchOscalPath = path.join(tmpDir, 'mismatch-oscal.json');
+        fs.writeFileSync(mismatchOscalPath, JSON.stringify(mismatchedOscal, null, 2), 'utf8');
+        process.exitCode = 0;
+        await verifyCommand(undefined, { file: mismatchOscalPath, publicKey: edPubPath });
+        assert.equal(process.exitCode, 1, 'OSCAL finding with mismatched title vs target-id must fail closed');
+      }
+
+      // 12. R5-P2-1 (Track 2): Cloud array-form payload.controls verified cleanly by CLI verifyCommand
+      const edPubJwk = JSON.parse(fs.readFileSync(edPubPath, 'utf8'));
+      const cloudHeader = Buffer.from(JSON.stringify({ alg: 'EdDSA', typ: 'JWT', kid: edPubJwk.kid })).toString('base64url');
+      const cloudPayload = Buffer.from(
+        JSON.stringify({
+          iss: 'toolveto-cloud-control-plane',
+          sub: 'acme/cloud-array-mcp',
+          score: 96,
+          tier: 'PLATINUM',
+          fatalVetoTriggered: false,
+          controls: [
+            { id: 'SOC2-CC6.1', status: 'COMPLIANT', detail: 'Access controls verified' },
+            { id: 'SOC2-C1.1', status: 'COMPLIANT', detail: 'PII minimization verified' },
+          ],
+          iat: Math.floor(Date.now() / 1000),
+          exp: Math.floor(Date.now() / 1000) + 3600,
+        })
+      ).toString('base64url');
+      const cloudSig = crypto
+        .sign(null, Buffer.from(`${cloudHeader}.${cloudPayload}`), edPair.privateKey)
+        .toString('base64url');
+      const cloudJws = `${cloudHeader}.${cloudPayload}.${cloudSig}`;
+      const cloudArrayPacketPath = path.join(tmpDir, 'cloud-array-controls.json');
+      fs.writeFileSync(
+        cloudArrayPacketPath,
+        JSON.stringify(
+          {
+            score: 96,
+            tier: 'PLATINUM',
+            controls: {
+              'SOC2-CC6.1': { status: 'COMPLIANT' },
+              'SOC2-C1.1': { status: 'COMPLIANT' },
+            },
+            attestationJws: cloudJws,
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: cloudArrayPacketPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 0, 'Cloud array-form payload.controls packet must verify cleanly');
+
+      // 13. R5-P2: --bearer= secret detection + untagged docker / podman :latest detection vs pinned tags
+      const containerCfgPath = path.join(tmpDir, 'container-r5.json');
+      fs.writeFileSync(
+        containerCfgPath,
+        JSON.stringify({
+          mcpServers: {
+            bearerSrv: { command: 'node', args: ['server.js', '--bearer=CustomOpaqueToken123'] },
+            untaggedDocker: { command: 'docker', args: ['run', '-i', '--rm', 'mcp/postgres'] },
+            podmanLatest: { command: 'podman', args: ['run', '--rm', 'ghcr.io/org/mcp:latest'] },
+            pinnedDocker: { command: 'docker', args: ['run', '-i', '--rm', '-e', 'NODE_ENV=production', 'ghcr.io/org/mcp:1.2.3'] },
+            digestDocker: { command: 'docker', args: ['run', '-i', '--rm', 'ghcr.io/org/mcp@sha256:0123456789abcdef0123456789abcdef'] },
+          },
+        }),
+        'utf8'
+      );
+      const discR5 = await discoverCommand({ configPaths: [{ ideClient: 'cursor', filePath: containerCfgPath }], format: 'json' });
+      const bearerSrv = discR5.servers.find((s) => s.serverName === 'bearerSrv');
+      const untaggedDocker = discR5.servers.find((s) => s.serverName === 'untaggedDocker');
+      const podmanLatest = discR5.servers.find((s) => s.serverName === 'podmanLatest');
+      const pinnedDocker = discR5.servers.find((s) => s.serverName === 'pinnedDocker');
+      const digestDocker = discR5.servers.find((s) => s.serverName === 'digestDocker');
+      assert.equal(bearerSrv?.commandSignature.includes('CustomOpaqueToken123'), false, '--bearer= must be scrubbed');
+      assert.equal(bearerSrv?.hasPlaintextSecret, true, '--bearer= must flag hasPlaintextSecret');
+      assert.equal(untaggedDocker?.hasFloatingLatest, true, 'Untagged docker run image must flag hasFloatingLatest');
+      assert.equal(podmanLatest?.hasFloatingLatest, true, 'podman run :latest must flag hasFloatingLatest');
+      assert.equal(pinnedDocker?.hasFloatingLatest, false, 'Version-pinned docker image must not flag hasFloatingLatest');
+      assert.equal(digestDocker?.hasFloatingLatest, false, 'Digest-pinned docker image must not flag hasFloatingLatest');
     } finally {
       process.exitCode = prevExitCode;
       if (prevSecretEnv !== undefined) process.env.TOOLVETO_SIGNING_SECRET = prevSecretEnv;

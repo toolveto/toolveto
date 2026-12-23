@@ -412,7 +412,7 @@ function detectPlaintextSecrets(envObj: unknown, args: string[], command = ''): 
       expectMode = 'secret';
       continue;
     }
-    if (/^--?(?:api[-_]?key|token|secret|password|passwd|auth|key|dsn|database[-_]?url)=.+/i.test(s)) {
+    if (/^--?(?:api[-_]?key|token|secret|password|passwd|auth|bearer|key|dsn|database[-_]?url)=.+/i.test(s)) {
       const val = s.slice(s.indexOf('=') + 1).trim();
       if (val && !ENV_VAR_REF_RE.test(val)) return true;
     }
@@ -517,7 +517,41 @@ export function scanLocalMcpConfigs(options: DiscoverOptions = {}): DiscoverRepo
           break;
         }
       }
-      const hasMutableDockerLatest = /\bdocker\s+run\b/i.test(fullRaw) && /:latest\b/i.test(fullRaw);
+      const hasMutableDockerLatest = (() => {
+        if (runnerBase !== 'docker' && runnerBase !== 'podman') return false;
+        let idx = 0;
+        if (args[idx] === 'container') idx += 1;
+        if (args[idx] !== 'run') return false;
+        idx += 1;
+        const VALUE_FLAGS = new Set([
+          '-e', '--env', '--env-file', '-v', '--volume', '-p', '--publish', '--name',
+          '--network', '--net', '-w', '--workdir', '-u', '--user', '--platform',
+          '--entrypoint', '--mount', '--label', '-l', '--add-host', '--pull', '--restart',
+          '--memory', '-m', '--cpus', '--hostname', '-h', '--cap-add', '--cap-drop',
+          '--security-opt', '--device', '--tmpfs', '--shm-size', '--cidfile', '--pid',
+          '--ipc', '--ulimit', '--log-driver', '--log-opt', '--header', '-H',
+        ]);
+        for (; idx < args.length; idx++) {
+          const tok = args[idx].trim();
+          if (!tok) continue;
+          if (tok === '--') {
+            idx += 1;
+            break;
+          }
+          if (tok.startsWith('-')) {
+            if (!tok.includes('=') && VALUE_FLAGS.has(tok)) {
+              idx += 1;
+            }
+            continue;
+          }
+          // First positional token after `run` flags is the container image reference
+          if (/@sha256:[a-f0-9]{16,}/i.test(tok)) return false;
+          const lastSeg = tok.slice(tok.lastIndexOf('/') + 1);
+          if (!lastSeg.includes(':')) return true; // Implicit :latest
+          return /:latest$/i.test(lastSeg);
+        }
+        return /:latest\b/i.test(fullRaw);
+      })();
       const hasFloatingLatest = /@latest\b/i.test(fullRaw) || hasUnpinnedRunnerPkg || hasMutableDockerLatest;
       const commandSignature = sanitizeCommandSignatureZeroSecret(command, args) || serverName;
       const manifestSha256 = crypto
