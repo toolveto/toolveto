@@ -38,6 +38,12 @@ function resolveEs256PublicKey(rawOrPath?: string, expectedKid?: string): crypto
     if (expectedKid && typeof parsed.kid === 'string' && parsed.kid !== expectedKid) {
       return null;
     }
+    if (typeof parsed.publicKeyJwk === 'object' && parsed.publicKeyJwk !== null) {
+      if (expectedKid && typeof parsed.publicKeyJwk.kid === 'string' && parsed.publicKeyJwk.kid !== expectedKid) {
+        return null;
+      }
+      return crypto.createPublicKey({ key: parsed.publicKeyJwk, format: 'jwk' });
+    }
     if (typeof parsed.publicKeyPem === 'string') {
       return crypto.createPublicKey(parsed.publicKeyPem);
     }
@@ -393,6 +399,22 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
         return;
       }
       isValidSignature = candidateKeys.some((k) => verifyWithKey(k));
+    } else if (header.alg === 'EdDSA') {
+      const signingInput = Buffer.from(`${headerB64}.${payloadB64}`);
+      const sigBytes = Buffer.from(signature, 'base64url');
+      const keyObj = resolveEs256PublicKey(options.publicKey, header.kid);
+      if (!keyObj || keyObj.asymmetricKeyType !== 'ed25519') {
+        console.error(
+          '\n❌ Error: EdDSA (Ed25519) token requires a matching Ed25519 --public-key (PEM or JWK) or TOOLVETO_PUBLIC_KEY.'
+        );
+        process.exitCode = 1;
+        return;
+      }
+      try {
+        isValidSignature = crypto.verify(null, signingInput, keyObj, sigBytes);
+      } catch {
+        isValidSignature = false;
+      }
     } else if (header.alg === 'ML-DSA-65') {
       const candidatePubKeys: Uint8Array[] = [];
       const rawKeySource = options.publicKey || process.env.TOOLVETO_MLDSA65_PUBLIC_KEY || process.env.TOOLVETO_PUBLIC_KEY;

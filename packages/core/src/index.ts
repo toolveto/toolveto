@@ -9,6 +9,8 @@ export * from './checks/toxic-flow.js';
 export * from './catalog-policy.js';
 export * from './pqc-probe.js';
 export * from './checks/tc-pqc.js';
+export * from './checks/tc-soc2-ai.js';
+export * from './soc2-mapping.js';
 export * from './checks/d1-idempotency/sequential-replay.js';
 export * from './checks/d1-idempotency/concurrent-burst.js';
 export * from './checks/d1-idempotency/idempotency-key.js';
@@ -61,6 +63,11 @@ import { runReadBeforeWritePairingCheck } from './checks/d5-auditability/pairing
 import { runDryRunCheck } from './checks/d5-auditability/dry-run.js';
 import { runOAuthScopeCheck } from './checks/tc-auth.js';
 import { runPqcReadinessCheck } from './checks/tc-pqc.js';
+import {
+  runPrivacyDataMinimizationCheck,
+  runHitlOverrideContractCheck,
+  runSupplyChainPinningCheck,
+} from './checks/tc-soc2-ai.js';
 import { runToolPoisoningCheck, runToolShadowingCheck } from './checks/tool-poisoning.js';
 import { runToxicFlowCheck } from './checks/toxic-flow.js';
 import {
@@ -116,6 +123,8 @@ export function runSuiteOnTools(
     results.push(runReadBeforeWritePairingCheck(tool, tools));
     results.push(runDryRunCheck(tool));
     results.push(runOAuthScopeCheck(tool));
+    results.push(runPrivacyDataMinimizationCheck(tool));
+    results.push(runHitlOverrideContractCheck(tool));
   }
 
   results.push(runToolShadowingCheck(tools));
@@ -124,6 +133,7 @@ export function runSuiteOnTools(
   results.push(runToolRugPullBloatCheck(tools, staticContext?.sourceFiles));
   results.push(runHttpTransportAuthCheck(staticContext?.sourceFiles, target));
   results.push(runPqcReadinessCheck(staticContext?.sourceFiles, target));
+  results.push(runSupplyChainPinningCheck(staticContext?.sourceFiles, target));
   results.push(runResourceTemplateSecurityCheck(staticContext?.resourceTemplates, staticContext?.sourceFiles));
 
   const calcDimensionScore = (dim: Dimension): number => {
