@@ -328,22 +328,21 @@ function verifyCertificateWrapperClaims(rawFileContent: string, payload: Record<
       ) {
         return `JSON wrapper commit does not match signed JWS payload commit`;
       }
-      // Cross-check JSON wrapper control statuses against signed JWS controls
-      if (
-        wrapper.controls &&
-        typeof wrapper.controls === 'object' &&
-        !Array.isArray(wrapper.controls) &&
-        payload.controls &&
-        typeof payload.controls === 'object' &&
-        !Array.isArray(payload.controls)
-      ) {
-        for (const [cid, wCtrl] of Object.entries<any>(wrapper.controls)) {
-          const pCtrl = (payload.controls as Record<string, any>)[cid];
-          if (!pCtrl) {
-            return `JSON wrapper contains unsigned control '${cid}' absent from JWS payload`;
-          }
-          if (wCtrl?.status && pCtrl?.status && String(wCtrl.status) !== String(pCtrl.status)) {
-            return `JSON wrapper control '${cid}' status (${wCtrl.status}) does not match signed JWS (${pCtrl.status})`;
+      // Cross-check JSON wrapper control statuses (both controls and soc2Controls) against signed JWS controls
+      if (payload.controls && typeof payload.controls === 'object' && !Array.isArray(payload.controls)) {
+        const signedControls = payload.controls as Record<string, any>;
+        for (const fieldName of ['controls', 'soc2Controls'] as const) {
+          const wMap = wrapper[fieldName];
+          if (wMap && typeof wMap === 'object' && !Array.isArray(wMap)) {
+            for (const [cid, wCtrl] of Object.entries<any>(wMap)) {
+              const pCtrl = signedControls[cid];
+              if (!pCtrl) {
+                return `JSON wrapper.${fieldName} contains unsigned control '${cid}' absent from JWS payload`;
+              }
+              if (wCtrl?.status && pCtrl?.status && String(wCtrl.status) !== String(pCtrl.status)) {
+                return `JSON wrapper.${fieldName}['${cid}'] status (${wCtrl.status}) does not match signed JWS (${pCtrl.status})`;
+              }
+            }
           }
         }
       }
@@ -382,28 +381,51 @@ function verifyCertificateWrapperClaims(rawFileContent: string, payload: Record<
           return `OSCAL metadata results-digest does not match signed JWS resultsDigest`;
         }
         if (payload.controls && typeof payload.controls === 'object' && !Array.isArray(payload.controls)) {
+          const signedEntries = Object.entries<any>(payload.controls);
           const expectedStates = new Map<string, string>();
-          for (const [cid, pCtrl] of Object.entries<any>(payload.controls)) {
-            const expectedState =
-              pCtrl?.status === 'COMPLIANT'
-                ? 'satisfied'
-                : pCtrl?.status === 'NOT_APPLICABLE'
-                  ? 'not-applicable'
-                  : 'not-satisfied';
+          const expectedRawStatus = new Map<string, string>();
+          for (const [cid, pCtrl] of signedEntries) {
+            const expectedState = pCtrl?.status === 'COMPLIANT' ? 'satisfied' : 'not-satisfied';
             expectedStates.set(cid.toLowerCase(), expectedState);
+            expectedRawStatus.set(cid.toLowerCase(), String(pCtrl?.status || ''));
             const stripped = cid.replace(/^SOC2-/i, '').toLowerCase();
             expectedStates.set(stripped, expectedState);
+            expectedRawStatus.set(stripped, String(pCtrl?.status || ''));
           }
+          const matchedControlKeys = new Set<string>();
           const resultsArr = Array.isArray(oscal.results) ? oscal.results : [];
           for (const resItem of resultsArr) {
             for (const finding of Array.isArray(resItem?.findings) ? resItem.findings : []) {
               const tid = String(finding?.target?.['target-id'] || '').toLowerCase();
               const titlePrefix = String(finding?.title || '').split(/\s+[—-]\s+/)[0]?.trim().toLowerCase();
               const actualState = String(finding?.target?.status?.state || '').toLowerCase();
-              const expected = expectedStates.get(titlePrefix) || expectedStates.get(tid);
-              if (expected && actualState && actualState !== expected) {
+              const matchedKey = expectedStates.has(titlePrefix) ? titlePrefix : expectedStates.has(tid) ? tid : '';
+              if (!matchedKey) {
+                return `OSCAL finding '${finding?.title || tid}' does not correspond to any signed JWS control`;
+              }
+              const expected = expectedStates.get(matchedKey)!;
+              if (actualState !== expected) {
                 return `OSCAL finding '${finding?.title || tid}' state (${actualState}) does not match signed JWS (${expected})`;
               }
+              matchedControlKeys.add(matchedKey);
+            }
+            for (const obs of Array.isArray(resItem?.observations) ? resItem.observations : []) {
+              const obsProps = Array.isArray(obs?.props) ? obs.props : [];
+              const obsCid = String(
+                obsProps.find((p: any) => p?.name === 'control-id')?.value || ''
+              ).toLowerCase();
+              const obsStatus = String(obsProps.find((p: any) => p?.name === 'status')?.value || '');
+              if (obsCid && expectedRawStatus.has(obsCid) && obsStatus && obsStatus !== expectedRawStatus.get(obsCid)) {
+                return `OSCAL observation '${obsCid}' status (${obsStatus}) does not match signed JWS (${expectedRawStatus.get(obsCid)})`;
+              }
+            }
+          }
+          // Ensure no signed JWS control (especially a failing one!) was silently deleted from OSCAL findings
+          for (const [cid] of signedEntries) {
+            const lc = cid.toLowerCase();
+            const stripped = cid.replace(/^SOC2-/i, '').toLowerCase();
+            if (!matchedControlKeys.has(lc) && !matchedControlKeys.has(stripped)) {
+              return `OSCAL assessment-results is missing signed JWS control '${cid}' from findings`;
             }
           }
         }
@@ -437,6 +459,23 @@ function verifyCertificateWrapperClaims(rawFileContent: string, payload: Record<
   if (evalScoreLine && typeof payload.score === 'number') {
     if (Number(evalScoreLine[1]) !== payload.score) {
       return `Certificate header score (${evalScoreLine[1]}) does not match signed JWS payload score (${payload.score})`;
+    }
+  }
+
+  // Cross-check plain-text certificate control status lines against signed JWS payload
+  if (payload.controls && typeof payload.controls === 'object' && !Array.isArray(payload.controls)) {
+    const signedControls = payload.controls as Record<string, any>;
+    const textControlLineRe = /\[\s*(?:✅|❌|⚠️|ℹ️)?\s*(COMPLIANT|NON_COMPLIANT|AT_RISK|PARTIAL|NOT_APPLICABLE|NOT_EVALUATED)\s*\]\s+([A-Za-z0-9_.-]+):/g;
+    let m: RegExpExecArray | null;
+    while ((m = textControlLineRe.exec(rawFileContent)) !== null) {
+      const [, renderedStatus, cid] = m;
+      const pCtrl = signedControls[cid];
+      if (!pCtrl) {
+        return `Certificate text lists unsigned control '${cid}' absent from signed JWS payload`;
+      }
+      if (pCtrl.status && String(pCtrl.status) !== renderedStatus) {
+        return `Certificate text control '${cid}' status (${renderedStatus}) does not match signed JWS (${pCtrl.status})`;
+      }
     }
   }
 

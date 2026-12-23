@@ -101,8 +101,9 @@ function isExplicitlyMaskedSchemaProp(prop: Record<string, any>): boolean {
   if (typeof prop.format === 'string' && /^(masked|redacted|tokenized|last4)$/i.test(prop.format.trim())) {
     return true;
   }
-  // Only treat a regex pattern as masking if it explicitly requires mask characters (e.g. ***-**-1234, XXXX1234)
-  if (typeof prop.pattern === 'string' && /[*•]|X\{2,\}|x\{2,\}|XXXX|xxxx|\\\*\{2,\}/.test(prop.pattern)) {
+  // Only treat a regex pattern as masking if it explicitly requires literal mask characters
+  // (escaped \*, character-class [*], bullet •, or X/x mask runs — NEVER unescaped regex `*` quantifier like `.*` or `[0-9]*`)
+  if (typeof prop.pattern === 'string' && /\\\*|\[\*\]|•|X\{2,\}|x\{2,\}|XXXX|xxxx/.test(prop.pattern)) {
     return true;
   }
   const propDesc = String(prop.description || '');
@@ -294,7 +295,7 @@ export function runHitlOverrideContractCheck(tool: McpToolDefinition): CheckResu
 }
 
 const PINNABLE_MANIFEST_FILE_RE =
-  /(?:mcp\.json|mcp_config\.json|claude_desktop_config\.json|\.claude\.json|package\.json|Dockerfile(?:\.[^/\\]+)?|docker-compose.*\.ya?ml|\.github\/workflows\/.+\.ya?ml)$/i;
+  /(?:\.?mcp\.json|mcp_config\.json|claude_desktop_config\.json|\.claude\.json|package\.json|Dockerfile(?:\.[^/\\]+)?|docker-compose.*\.ya?ml|\.github\/workflows\/.+\.ya?ml)$/i;
 
 function extractPackageSpecFromRunnerArgs(cmd: string, args: string[]): { runner: string; pkg: string } | null {
   const runnerBase = path.basename(cmd).toLowerCase();
@@ -305,6 +306,10 @@ function extractPackageSpecFromRunnerArgs(cmd: string, args: string[]): { runner
     if (a === '-y' || a === '--yes' || a === '--quiet' || a === '-q' || a === '--no-install') continue;
     if ((a === '-p' || a === '--package' || a === '--from') && i + 1 < args.length) {
       return { runner: runnerBase, pkg: args[i + 1].trim() };
+    }
+    const eqPkgMatch = a.match(/^--(?:package|from)=(.+)$/);
+    if (eqPkgMatch && eqPkgMatch[1].trim()) {
+      return { runner: runnerBase, pkg: eqPkgMatch[1].trim() };
     }
     if (a.startsWith('-')) continue;
     return { runner: runnerBase, pkg: a };
@@ -342,11 +347,18 @@ export function runSupplyChainPinningCheck(
     const normalizedLabel = fileLabel.replace(/\\/g, '/');
     const isManifestOrWorkflow = PINNABLE_MANIFEST_FILE_RE.test(normalizedLabel);
 
-    // 1. Floating @latest in npx / pnpx / bunx / uvx commands (only in manifests/configs/workflows, never source comments)
+    // 1. Floating @latest in npx / pnpx / bunx / uvx commands (only in manifests/configs/workflows, skipping # comments)
     if (isManifestOrWorkflow) {
+      const isHashCommentFormat = /(?:Dockerfile(?:\.[^/\\]+)?|\.ya?ml)$/i.test(normalizedLabel);
+      const effectiveContent = isHashCommentFormat
+        ? content
+            .split(/\r?\n/)
+            .map((line) => (/^\s*#/.test(line) ? '' : line))
+            .join('\n')
+        : content;
       const npxLatestRe = /\b(?:npx|pnpx|bunx|uvx)\b[^\n"']*?(?:@latest\b)/gi;
       let m: RegExpExecArray | null;
-      while ((m = npxLatestRe.exec(content)) !== null) {
+      while ((m = npxLatestRe.exec(effectiveContent)) !== null) {
         findings.push({
           file: fileLabel,
           reference: m[0].trim().slice(0, 120),
@@ -356,7 +368,7 @@ export function runSupplyChainPinningCheck(
     }
 
     // 2. Unversioned npx/pnpx/bunx/uvx or mutable :latest docker run in MCP JSON config files
-    if (/(?:mcp\.json|mcp_config\.json|claude_desktop_config\.json|\.claude\.json)$/i.test(normalizedLabel)) {
+    if (/(?:\.?mcp\.json|mcp_config\.json|claude_desktop_config\.json|\.claude\.json)$/i.test(normalizedLabel)) {
       try {
         const parsed = JSON.parse(content);
         const map = parsed?.mcpServers || parsed?.servers || {};
@@ -391,16 +403,18 @@ export function runSupplyChainPinningCheck(
       }
     }
 
-    // 3. Mutable :latest Docker image tags for MCP servers in Dockerfiles / Compose
+    // 3. Mutable :latest Docker image tags for MCP servers in Dockerfiles / Compose (skipping # comments)
     if (/(?:Dockerfile(?:\.[^/\\]+)?|docker-compose.*\.ya?ml)$/i.test(path.basename(fileLabel))) {
-      const dockerLatestRe = /(?:^|\s)(?:FROM|image:)\s+([^\s#]+:latest)\b/gim;
-      let m: RegExpExecArray | null;
-      while ((m = dockerLatestRe.exec(content)) !== null) {
-        findings.push({
-          file: fileLabel,
-          reference: m[1],
-          reason: 'Mutable :latest container tag in deployment manifest',
-        });
+      for (const line of content.split(/\r?\n/)) {
+        if (/^\s*#/.test(line)) continue;
+        const m = line.match(/^\s*(?:FROM|image:)\s+([^\s#]+:latest)\b/i);
+        if (m) {
+          findings.push({
+            file: fileLabel,
+            reference: m[1],
+            reason: 'Mutable :latest container tag in deployment manifest',
+          });
+        }
       }
     }
 
@@ -441,6 +455,8 @@ export function runSupplyChainPinningCheck(
     const localCandidates = [
       path.join(resolvedDir, '.cursor', 'mcp.json'),
       path.join(resolvedDir, '.vscode', 'mcp.json'),
+      path.join(resolvedDir, '.mcp.json'),
+      path.join(resolvedDir, '.claude.json'),
       path.join(resolvedDir, 'mcp.json'),
       path.join(resolvedDir, 'claude_desktop_config.json'),
       path.join(resolvedDir, 'package.json'),

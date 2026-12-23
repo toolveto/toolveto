@@ -250,12 +250,10 @@ export function buildOscalAssessmentResults(input: OscalAssessmentInput): Record
 
   for (const [controlId, ctrl] of Object.entries(input.controls)) {
     const obsUuid = crypto.randomUUID();
-    const state =
-      ctrl.status === 'COMPLIANT'
-        ? 'satisfied'
-        : ctrl.status === 'NOT_APPLICABLE'
-          ? 'not-applicable'
-          : 'not-satisfied';
+    // Strict NIST OSCAL 1.1.2 objective-status.state only allows 'satisfied' | 'not-satisfied';
+    // represent NOT_APPLICABLE via reason: 'not-applicable' for strict GRC validator compatibility.
+    const state: 'satisfied' | 'not-satisfied' = ctrl.status === 'COMPLIANT' ? 'satisfied' : 'not-satisfied';
+    const statusReason = ctrl.status === 'NOT_APPLICABLE' ? 'not-applicable' : undefined;
 
     observations.push({
       uuid: obsUuid,
@@ -287,6 +285,7 @@ export function buildOscalAssessmentResults(input: OscalAssessmentInput): Record
         'target-id': (ctrl.criterion || controlId).toLowerCase().replace(/[^a-z0-9._-]+/g, '-'),
         status: {
           state,
+          ...(statusReason ? { reason: statusReason } : {}),
         },
       },
       'related-observations': [{ 'observation-uuid': obsUuid }],

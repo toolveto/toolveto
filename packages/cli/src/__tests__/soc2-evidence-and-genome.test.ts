@@ -272,8 +272,168 @@ describe('CLI SOC 2 AI Evidence Suite & RSI Round 1 Security Regression Tests', 
       });
       assert.equal(process.exitCode, 1, 'Transplanting Repo A evidence onto Repo B tools must fail closed');
       assert.equal(fs.existsSync(path.join(tmpDir, 'blocked-genome.json')), false);
+
+      // 3. R2-P0-1 Cross-algorithm downgrade (forged HS256 JWS supplied when --public-key is passed) -> MUST FAIL CLOSED!
+      const realEvidence = JSON.parse(fs.readFileSync(evPath, 'utf8'));
+      const realPayload = JSON.parse(Buffer.from(realEvidence.attestationJws.split('.')[1], 'base64url').toString('utf8'));
+      const forgedHeader = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'TV-EVIDENCE-JWS' })).toString('base64url');
+      const forgedPayload = Buffer.from(
+        JSON.stringify({ ...realPayload, score: 100, tier: 'PLATINUM', fatalVetoTriggered: false })
+      ).toString('base64url');
+      const forgedEvPath = path.join(tmpDir, 'forged-hs256-evidence.json');
+      fs.writeFileSync(forgedEvPath, JSON.stringify({ attestationJws: `${forgedHeader}.${forgedPayload}.ZmFrZQ` }), 'utf8');
+
+      process.exitCode = 0;
+      await exportPolicyCommand(repoAToolsPath, {
+        format: 'weaveproof-genome',
+        evidence: forgedEvPath,
+        publicKey: edPubJwkPath,
+        output: path.join(tmpDir, 'forged-genome.json'),
+      });
+      assert.equal(process.exitCode, 1, 'HS256 cross-algorithm downgrade when --public-key is supplied must fail closed');
+      assert.equal(fs.existsSync(path.join(tmpDir, 'forged-genome.json')), false);
+
+      // 4. R2-P0-1 Fail-open unverified acceptance (no key material at all) -> MUST FAIL CLOSED!
+      const prevPubEnv = process.env.TOOLVETO_PUBLIC_KEY;
+      const prevPrivEnv = process.env.TOOLVETO_SIGNING_PRIVATE_KEY;
+      const prevSecEnv = process.env.TOOLVETO_SIGNING_SECRET;
+      delete process.env.TOOLVETO_PUBLIC_KEY;
+      delete process.env.TOOLVETO_SIGNING_PRIVATE_KEY;
+      delete process.env.TOOLVETO_SIGNING_SECRET;
+      try {
+        process.exitCode = 0;
+        await exportPolicyCommand(repoAToolsPath, {
+          format: 'weaveproof-genome',
+          evidence: evPath,
+          output: path.join(tmpDir, 'unverified-genome.json'),
+        });
+        assert.equal(process.exitCode, 1, 'Providing --evidence without verification key material must fail closed');
+      } finally {
+        if (prevPubEnv !== undefined) process.env.TOOLVETO_PUBLIC_KEY = prevPubEnv;
+        if (prevPrivEnv !== undefined) process.env.TOOLVETO_SIGNING_PRIVATE_KEY = prevPrivEnv;
+        if (prevSecEnv !== undefined) process.env.TOOLVETO_SIGNING_SECRET = prevSecEnv;
+      }
     } finally {
       process.exitCode = prevExitCode;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('RSI Round 2 regressions: evidence --alg dispatch, discover --format json & docker -e secret scrubbing, OSCAL finding deletion & soc2Controls tampering', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-r2-reg-'));
+    const prevExitCode = process.exitCode;
+    const prevPrivEnv = process.env.TOOLVETO_SIGNING_PRIVATE_KEY;
+    try {
+      // 1. evidence --alg hs256 --secret works even when TOOLVETO_SIGNING_PRIVATE_KEY is in env
+      const edPair = crypto.generateKeyPairSync('ed25519');
+      process.env.TOOLVETO_SIGNING_PRIVATE_KEY = edPair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+      const hsOut = path.join(tmpDir, 'hs256.json');
+      process.exitCode = 0;
+      await evidenceCommand({
+        demo: true,
+        format: 'soc2',
+        alg: 'hs256',
+        secret: 'a'.repeat(40),
+        output: hsOut,
+      });
+      assert.equal(process.exitCode, 0, '--alg hs256 with --secret must succeed even when TOOLVETO_SIGNING_PRIVATE_KEY is set in env');
+      assert.equal(JSON.parse(fs.readFileSync(hsOut, 'utf8')).signatureAlgorithm, 'HS256');
+
+      // Unknown --alg must fail closed
+      process.exitCode = 0;
+      await evidenceCommand({ demo: true, format: 'soc2', alg: 'rs256', output: path.join(tmpDir, 'bad-alg.json') });
+      assert.equal(process.exitCode, 1, 'Unknown --alg rs256 must fail closed');
+
+      // RSA private key without --alg must fail closed
+      const rsaPair = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const rsaPrivPath = path.join(tmpDir, 'rsa.pem');
+      fs.writeFileSync(rsaPrivPath, rsaPair.privateKey.export({ type: 'pkcs8', format: 'pem' }), 'utf8');
+      process.exitCode = 0;
+      await evidenceCommand({ demo: true, format: 'soc2', privateKey: rsaPrivPath, output: path.join(tmpDir, 'rsa.json') });
+      assert.equal(process.exitCode, 1, 'RSA private key must be rejected by evidenceCommand');
+
+      // 2. verifyCommand catches tampered soc2Controls AND deleted OSCAL finding
+      delete process.env.TOOLVETO_SIGNING_PRIVATE_KEY;
+      const edPrivPath = path.join(tmpDir, 'ed.pem');
+      const edPubPath = path.join(tmpDir, 'ed.jwk.json');
+      const soc2Path = path.join(tmpDir, 'ev-soc2.json');
+      const oscalPath = path.join(tmpDir, 'ev-oscal.json');
+      fs.writeFileSync(edPrivPath, edPair.privateKey.export({ type: 'pkcs8', format: 'pem' }), 'utf8');
+
+      process.exitCode = 0;
+      await evidenceCommand({ demo: true, format: 'soc2', privateKey: edPrivPath, emitPublicKey: edPubPath, output: soc2Path });
+      assert.equal(process.exitCode, 0);
+      const soc2Doc = JSON.parse(fs.readFileSync(soc2Path, 'utf8'));
+      const firstSoc2Key = Object.keys(soc2Doc.soc2Controls)[0];
+      soc2Doc.soc2Controls[firstSoc2Key].status =
+        soc2Doc.soc2Controls[firstSoc2Key].status === 'COMPLIANT' ? 'NON_COMPLIANT' : 'COMPLIANT';
+      const tamperedSoc2Path = path.join(tmpDir, 'tampered-soc2-field.json');
+      fs.writeFileSync(tamperedSoc2Path, JSON.stringify(soc2Doc, null, 2), 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: tamperedSoc2Path, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'Tampered wrapper.soc2Controls must be rejected');
+
+      process.exitCode = 0;
+      await evidenceCommand({ demo: true, format: 'oscal', privateKey: edPrivPath, output: oscalPath });
+      assert.equal(process.exitCode, 0);
+      const oscalDoc = JSON.parse(fs.readFileSync(oscalPath, 'utf8'));
+      oscalDoc['assessment-results'].results[0].findings.pop();
+      const deletedFindingPath = path.join(tmpDir, 'oscal-deleted-finding.json');
+      fs.writeFileSync(deletedFindingPath, JSON.stringify(oscalDoc, null, 2), 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: deletedFindingPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'Deleting a signed control from OSCAL findings must be rejected');
+
+      // 3. discover --format json outputs pure JSON + docker run -e POSTGRES_PASSWORD=... is scrubbed & flagged
+      const dockerCfgPath = path.join(tmpDir, 'docker-mcp.json');
+      fs.writeFileSync(
+        dockerCfgPath,
+        JSON.stringify({
+          mcpServers: {
+            pg: {
+              command: 'docker',
+              args: ['run', '-i', '--rm', '-e', 'NODE_ENV=production', '-e', 'POSTGRES_PASSWORD=UltraSecretPass99', 'mcp/postgres@sha256:abc'],
+            },
+            safeEnv: {
+              command: 'docker',
+              args: ['run', '-i', '--rm', '-e', 'NODE_ENV=production', '-e', 'POSTGRES_PASSWORD=${PG_PASS}', 'mcp/postgres@sha256:abc'],
+            },
+          },
+        }),
+        'utf8'
+      );
+
+      let capturedStdout = '';
+      const origLog = console.log;
+      console.log = (...args: any[]) => {
+        capturedStdout += args.join(' ') + '\n';
+      };
+      try {
+        process.exitCode = 0;
+        const discReport = await discoverCommand({
+          configPaths: [{ ideClient: 'cursor', filePath: dockerCfgPath }],
+          format: 'json',
+        });
+        assert.equal(process.exitCode, 0);
+        const parsedStdout = JSON.parse(capturedStdout);
+        assert.equal(parsedStdout.hostHmac, discReport.hostHmac, '--format json must emit pure JSON stdout');
+        const pgSrv = discReport.servers.find((s) => s.serverName === 'pg');
+        const safeSrv = discReport.servers.find((s) => s.serverName === 'safeEnv');
+        assert.equal(pgSrv?.commandSignature.includes('UltraSecretPass99'), false, 'docker -e POSTGRES_PASSWORD must be scrubbed');
+        assert.equal(pgSrv?.hasPlaintextSecret, true, 'docker -e POSTGRES_PASSWORD=<literal> must flag hasPlaintextSecret');
+        assert.equal(safeSrv?.hasPlaintextSecret, false, 'docker -e NODE_ENV=production & ${PG_PASS} must not false-positive');
+      } finally {
+        console.log = origLog;
+      }
+
+      // Unknown discover --format must fail closed
+      process.exitCode = 0;
+      await discoverCommand({ configPaths: [{ ideClient: 'cursor', filePath: dockerCfgPath }], format: 'xml' as any });
+      assert.equal(process.exitCode, 1, 'Unknown discover --format must exit 1');
+    } finally {
+      process.exitCode = prevExitCode;
+      if (prevPrivEnv !== undefined) process.env.TOOLVETO_SIGNING_PRIVATE_KEY = prevPrivEnv;
+      else delete process.env.TOOLVETO_SIGNING_PRIVATE_KEY;
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
