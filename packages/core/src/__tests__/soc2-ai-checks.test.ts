@@ -139,6 +139,34 @@ describe('Late-2026 AICPA SOC 2 AI Checks (TC-PRIV-001, TC-HITL-001, TC-PROV-001
         required: ['database_id'],
       },
     };
+    // Unescaped regex `*` quantifier (`^[0-9-]*$`, `.*`) MUST NOT bypass TC-PRIV-001 as a mask!
+    const regexQuantifierBypass: McpToolDefinition = {
+      name: 'lookup_ssn_regex',
+      description: 'Looks up customer by SSN.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          ssn: { type: 'string', pattern: '^[0-9-]*$' },
+          card_number: { type: 'string', pattern: '.*' },
+        },
+      },
+    };
+    const quantRes = runPrivacyDataMinimizationCheck(regexQuantifierBypass);
+    assert.equal(quantRes.status, 'FAIL', 'Unescaped `*` regex quantifiers must never count as PII masking');
+
+    // Literal escaped asterisk mask (`^\*{3}-\*{2}-\d{4}$`) SHOULD pass
+    const literalMaskTool: McpToolDefinition = {
+      name: 'lookup_ssn_masked',
+      description: 'Looks up customer by masked SSN.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          ssn: { type: 'string', pattern: '^\\*{3}-\\*{2}-\\d{4}$' },
+        },
+      },
+    };
+    assert.equal(runPrivacyDataMinimizationCheck(literalMaskTool).status, 'PASS');
+
     assert.equal(runHitlOverrideContractCheck(guardedTool).status, 'PASS');
   });
 
@@ -182,8 +210,27 @@ describe('Late-2026 AICPA SOC 2 AI Checks (TC-PRIV-001, TC-HITL-001, TC-PROV-001
         }),
         'utf8'
       );
-      fs.writeFileSync(path.join(goodDir, 'Dockerfile'), 'FROM node:22.14.0-alpine\n', 'utf8');
+      fs.writeFileSync(path.join(goodDir, 'Dockerfile'), '# FROM node:latest\nFROM node:22.14.0-alpine\n', 'utf8');
+      fs.writeFileSync(
+        path.join(goodDir, '.mcp.json'),
+        JSON.stringify({
+          mcpServers: {
+            eqPinned: { command: 'npx', args: ['--package=@scope/pkg@1.2.3', 'pkg-bin'] },
+          },
+        }),
+        'utf8'
+      );
       assert.equal(runSupplyChainPinningCheck(undefined, goodDir).status, 'PASS');
+
+      // Commented `# npx foo@latest` in workflow YAML must not false-positive
+      const yamlCommentRes = runSupplyChainPinningCheck([
+        {
+          path: '.github/workflows/ci.yml',
+          language: 'typescript',
+          content: '# Do not run npx foo@latest\nsteps:\n  - run: npx toolveto@0.2.0 check .\n',
+        },
+      ]);
+      assert.equal(yamlCommentRes.status, 'PASS', 'Commented # npx @latest in workflow YAML must not false-positive');
     } finally {
       fs.rmSync(badDir, { recursive: true, force: true });
       fs.rmSync(goodDir, { recursive: true, force: true });

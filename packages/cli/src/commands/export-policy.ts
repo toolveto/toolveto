@@ -388,20 +388,37 @@ export function generateWeaveProofGenomeManifest(
       throw new Error(`Evidence JWS in '${options.evidenceFile}' is expired or missing an exp claim.`);
     }
 
-    // Cryptographic signature verification whenever key material is available (or fail closed when provided)
+    // Cryptographic signature verification is MANDATORY (fail-closed) whenever --evidence is supplied.
+    // Never accept an unverified JWS or allow cross-algorithm downgrade (e.g. HS256 when --public-key is provided).
     const signingInput = Buffer.from(`${hB64}.${pB64}`, 'utf8');
     const sigBytes = Buffer.from(sB64, 'base64url');
-    const explicitPubOrPriv = options.publicKey || options.privateKey || process.env.TOOLVETO_PUBLIC_KEY || process.env.TOOLVETO_SIGNING_PRIVATE_KEY;
+    const explicitAsymFlag = options.publicKey || options.privateKey;
+    const explicitPubOrPriv = explicitAsymFlag || process.env.TOOLVETO_PUBLIC_KEY || process.env.TOOLVETO_SIGNING_PRIVATE_KEY;
     const explicitSecret = options.signingSecret || process.env.TOOLVETO_SIGNING_SECRET;
+    let signatureVerified = false;
 
     if (alg === 'HS256') {
-      if (explicitSecret) {
-        const expected = crypto.createHmac('sha256', explicitSecret).update(signingInput).digest();
-        if (sigBytes.length !== expected.length || !crypto.timingSafeEqual(sigBytes, expected)) {
-          throw new Error(`Evidence JWS HS256 signature verification failed for '${options.evidenceFile}'.`);
-        }
+      if (explicitAsymFlag) {
+        throw new Error(
+          `Cross-algorithm downgrade blocked for '${options.evidenceFile}': evidence JWS declares symmetric HS256, but asymmetric key material (--public-key / --private-key) was provided.`
+        );
       }
-    } else if (explicitPubOrPriv) {
+      if (!explicitSecret || explicitSecret.length < 32) {
+        throw new Error(
+          `Evidence JWS in '${options.evidenceFile}' uses HS256 and requires a >=32-character signing secret (--secret or TOOLVETO_SIGNING_SECRET) to verify cryptographically.`
+        );
+      }
+      const expected = crypto.createHmac('sha256', explicitSecret).update(signingInput).digest();
+      if (sigBytes.length !== expected.length || !crypto.timingSafeEqual(sigBytes, expected)) {
+        throw new Error(`Evidence JWS HS256 signature verification failed for '${options.evidenceFile}'.`);
+      }
+      signatureVerified = true;
+    } else {
+      if (!explicitPubOrPriv) {
+        throw new Error(
+          `Evidence JWS in '${options.evidenceFile}' uses asymmetric ${alg} and requires verification key material (--public-key, --private-key, or TOOLVETO_PUBLIC_KEY).`
+        );
+      }
       let rawKey = explicitPubOrPriv;
       if (fs.existsSync(rawKey) && fs.statSync(rawKey).isFile()) {
         rawKey = fs.readFileSync(rawKey, 'utf8');
@@ -410,7 +427,32 @@ export function generateWeaveProofGenomeManifest(
       let pubKeyObj: crypto.KeyObject;
       if (trimmedKey.startsWith('{')) {
         const parsedKey = JSON.parse(trimmedKey);
-        const jwkObj = parsedKey.publicKeyJwk || parsedKey.jwk || parsedKey;
+        let jwkObj: any = parsedKey.publicKeyJwk || parsedKey.jwk || parsedKey;
+        if (Array.isArray(parsedKey.keys)) {
+          const wantedKid = typeof jwsHeader.kid === 'string' ? jwsHeader.kid : undefined;
+          const matching = parsedKey.keys.find(
+            (k: any) =>
+              k &&
+              typeof k === 'object' &&
+              (!wantedKid || !k.kid || k.kid === wantedKid) &&
+              ((alg === 'EdDSA' && k.kty === 'OKP' && k.crv === 'Ed25519') ||
+                (alg === 'ES256' && k.kty === 'EC' && k.crv === 'P-256'))
+          );
+          if (!matching) {
+            throw new Error(
+              `No matching ${alg} key${wantedKid ? ` for kid '${wantedKid}'` : ''} found in JWKS while verifying '${options.evidenceFile}'.`
+            );
+          }
+          jwkObj = matching;
+        } else if (
+          typeof jwsHeader.kid === 'string' &&
+          typeof jwkObj?.kid === 'string' &&
+          jwkObj.kid !== jwsHeader.kid
+        ) {
+          throw new Error(
+            `Evidence JWS kid '${jwsHeader.kid}' does not match verification key kid '${jwkObj.kid}' for '${options.evidenceFile}'.`
+          );
+        }
         pubKeyObj = crypto.createPublicKey({ key: jwkObj, format: 'jwk' });
       } else if (trimmedKey.includes('PRIVATE KEY')) {
         pubKeyObj = crypto.createPublicKey(crypto.createPrivateKey(trimmedKey));
@@ -422,6 +464,7 @@ export function generateWeaveProofGenomeManifest(
         if (pubKeyObj.asymmetricKeyType !== 'ed25519' || !crypto.verify(null, signingInput, pubKeyObj, sigBytes)) {
           throw new Error(`Evidence JWS EdDSA signature verification failed for '${options.evidenceFile}'.`);
         }
+        signatureVerified = true;
       } else if (alg === 'ES256') {
         if (
           pubKeyObj.asymmetricKeyType !== 'ec' ||
@@ -430,7 +473,12 @@ export function generateWeaveProofGenomeManifest(
         ) {
           throw new Error(`Evidence JWS ES256 signature verification failed for '${options.evidenceFile}'.`);
         }
+        signatureVerified = true;
       }
+    }
+
+    if (!signatureVerified) {
+      throw new Error(`Evidence JWS signature could not be cryptographically verified for '${options.evidenceFile}'.`);
     }
 
     // CRITICAL Consumer-to-Digest Binding: manifestHash in signed JWS MUST match current tools' manifestHash

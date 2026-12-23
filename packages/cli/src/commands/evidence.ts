@@ -141,33 +141,56 @@ function loadPrivateKeyObject(rawOrPath: string): crypto.KeyObject {
   return crypto.createPrivateKey(content);
 }
 
+const SUPPORTED_ALG_ALIASES: Record<string, EvidenceSigningAlg> = {
+  ed25519: 'EdDSA',
+  eddsa: 'EdDSA',
+  es256: 'ES256',
+  ecdsa: 'ES256',
+  'p-256': 'ES256',
+  hs256: 'HS256',
+  hmac: 'HS256',
+};
+
 function normalizeRequestedAlg(rawAlg?: string, privateKeyObj?: crypto.KeyObject): EvidenceSigningAlg {
   const clean = String(rawAlg || '').trim().toLowerCase();
-  if (clean === 'ed25519' || clean === 'eddsa') return 'EdDSA';
-  if (clean === 'es256' || clean === 'ecdsa' || clean === 'p-256') return 'ES256';
-  if (clean === 'hs256' || clean === 'hmac') return 'HS256';
+  if (clean) {
+    const mapped = SUPPORTED_ALG_ALIASES[clean];
+    if (!mapped) {
+      throw new Error(
+        `Unsupported --alg '${rawAlg}'. Supported signing algorithms: ed25519 (EdDSA), es256 (NIST P-256), hs256.`
+      );
+    }
+    return mapped;
+  }
   if (privateKeyObj) {
     if (privateKeyObj.asymmetricKeyType === 'ed25519') return 'EdDSA';
     if (privateKeyObj.asymmetricKeyType === 'ec') return 'ES256';
+    throw new Error(
+      `Unsupported asymmetric private key type '${privateKeyObj.asymmetricKeyType}'. Supported keys: Ed25519 (EdDSA) and NIST P-256 / prime256v1 (ES256).`
+    );
   }
   return 'HS256';
 }
 
 export function resolveEvidenceSigningMaterial(options: EvidenceOptions): ResolvedSigningMaterial | null {
-  const rawPrivateKey = options.privateKey || process.env.TOOLVETO_SIGNING_PRIVATE_KEY || '';
-  const requestedAlgClean = String(options.alg || '').trim().toLowerCase();
+  const explicitAlg = String(options.alg || '').trim() ? normalizeRequestedAlg(options.alg) : undefined;
+  const rawPrivateKey = options.privateKey || (explicitAlg === 'HS256' ? '' : process.env.TOOLVETO_SIGNING_PRIVATE_KEY || '');
+
+  if (explicitAlg === 'HS256' && options.privateKey) {
+    throw new Error(
+      'Conflicting options: --alg hs256 cannot be combined with --private-key. Use --secret / TOOLVETO_SIGNING_SECRET for HS256, or --alg ed25519 / es256 for asymmetric keys.'
+    );
+  }
+
   const wantsAsymmetric =
-    Boolean(rawPrivateKey) ||
-    requestedAlgClean === 'ed25519' ||
-    requestedAlgClean === 'eddsa' ||
-    requestedAlgClean === 'es256' ||
-    requestedAlgClean === 'ecdsa' ||
-    requestedAlgClean === 'p-256';
+    explicitAlg === 'EdDSA' ||
+    explicitAlg === 'ES256' ||
+    (explicitAlg === undefined && Boolean(rawPrivateKey));
 
   if (wantsAsymmetric) {
     if (rawPrivateKey) {
       const priv = loadPrivateKeyObject(rawPrivateKey);
-      const alg = normalizeRequestedAlg(options.alg, priv);
+      const alg = explicitAlg || normalizeRequestedAlg(undefined, priv);
       if (alg === 'EdDSA' && priv.asymmetricKeyType !== 'ed25519') {
         throw new Error(`Signing key type '${priv.asymmetricKeyType}' does not match --alg ed25519 (EdDSA).`);
       }

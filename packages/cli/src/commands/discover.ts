@@ -195,7 +195,10 @@ const SECRET_VALUE_PATTERN =
   /(\b(?:sk_live|sk_test|rk_live|rk_test|ghp|gho|xoxb|xoxp|tv_live|tv_enroll)_[A-Za-z0-9_-]{8,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bsk-(?:proj|ant|live|test)?-?[A-Za-z0-9_-]{16,}\b|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{35}\b|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b|\b(?:Bearer|Basic)\s+[A-Za-z0-9._+/=-]{12,})/gi;
 const URL_USERINFO_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/)([^/\s@]+:[^/\s@]+)@/gi;
 const URL_SENSITIVE_QUERY_PATTERN = /([?&](?:api[_-]?key|token|secret|password|passwd|auth|key|access_token|sig)=)[^&\s#]+/gi;
-const SECRET_FLAG_NEXT_ARG_RE = /^--?(?:api[-_]?key|token|secret|password|passwd|auth|bearer|header|H|k|key|env|dsn|database[-_]?url)$/i;
+const SECRET_FLAG_NEXT_ARG_RE = /^--?(?:api[-_]?key|token|secret|password|passwd|auth|bearer|header|H|k|key|dsn|database[-_]?url)$/i;
+const ENV_FLAG_NEXT_ARG_RE = /^(?:-e|--env)$/i;
+const ENV_VAR_REF_RE = /^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/;
+const STANDALONE_SECRET_KV_RE = /^([A-Za-z_][A-Za-z0-9_]*(?:key|token|secret|password|passwd|auth|bearer|credential|dsn|private)[A-Za-z0-9_]*)=(.+)$/i;
 const LOCAL_USER_PATH_RE = /(?:\/(?:Users|home)\/[^/\s"']+(?:\/[^\s"']*)*|[A-Za-z]:\\Users\\[^\\\s"']+(?:\\[^\s"']*)*)/g;
 
 function scrubLocalPaths(input: string): string {
@@ -232,29 +235,69 @@ export function computeHostHmac(salt?: string): string {
 export function sanitizeCommandSignatureZeroSecret(command: string, args: string[]): string {
   const safeCommand = scrubUrlsAndSecrets(String(command || ''));
   const safeArgs: string[] = [];
-  let redactNextArg = false;
+  let redactNextMode: 'none' | 'secret' | 'env' = 'none';
 
   for (const rawArg of args) {
     const s = String(rawArg || '');
-    if (redactNextArg) {
-      redactNextArg = false;
+    if (redactNextMode !== 'none') {
+      const mode = redactNextMode;
+      redactNextMode = 'none';
+      if (mode === 'env') {
+        const eqIdx = s.indexOf('=');
+        if (eqIdx > 0) {
+          const envKey = s.slice(0, eqIdx);
+          const envVal = s.slice(eqIdx + 1);
+          const isRef = ENV_VAR_REF_RE.test(envVal.trim());
+          const looksSensitive =
+            SECRET_KEY_PATTERN.test(envKey) ||
+            SECRET_VALUE_PATTERN.test(envVal) ||
+            URL_USERINFO_PATTERN.test(envVal) ||
+            URL_SENSITIVE_QUERY_PATTERN.test(envVal);
+          SECRET_VALUE_PATTERN.lastIndex = 0;
+          URL_USERINFO_PATTERN.lastIndex = 0;
+          URL_SENSITIVE_QUERY_PATTERN.lastIndex = 0;
+          if (!isRef && looksSensitive && envVal.trim().length > 0) {
+            safeArgs.push(`${envKey}=[REDACTED]`);
+          } else {
+            safeArgs.push(scrubUrlsAndSecrets(s));
+          }
+        } else {
+          safeArgs.push(scrubUrlsAndSecrets(s));
+        }
+        continue;
+      }
       // Preserve header name if `-H "X-API-Key: secret"` format
       if (/^[A-Za-z0-9_-]+\s*:\s*.+$/.test(s)) {
         safeArgs.push(`${s.split(':')[0]}: [REDACTED]`);
       } else if (/^[A-Za-z_][A-Za-z0-9_]*=.+$/.test(s)) {
-        safeArgs.push(`${s.split('=')[0]}=[REDACTED]`);
+        const eqIdx = s.indexOf('=');
+        const val = s.slice(eqIdx + 1);
+        safeArgs.push(ENV_VAR_REF_RE.test(val.trim()) ? s : `${s.slice(0, eqIdx)}=[REDACTED]`);
       } else {
-        safeArgs.push('[REDACTED]');
+        safeArgs.push(ENV_VAR_REF_RE.test(s.trim()) ? s : '[REDACTED]');
       }
+      continue;
+    }
+    if (ENV_FLAG_NEXT_ARG_RE.test(s)) {
+      safeArgs.push(s);
+      redactNextMode = 'env';
       continue;
     }
     if (SECRET_FLAG_NEXT_ARG_RE.test(s)) {
       safeArgs.push(s);
-      redactNextArg = true;
+      redactNextMode = 'secret';
       continue;
     }
     if (/^--?(?:api[-_]?key|token|secret|password|passwd|auth|bearer|key|dsn|database[-_]?url)=.+/i.test(s)) {
-      safeArgs.push(`${s.split('=')[0]}=[REDACTED]`);
+      const eqIdx = s.indexOf('=');
+      const val = s.slice(eqIdx + 1);
+      safeArgs.push(ENV_VAR_REF_RE.test(val.trim()) ? s : `${s.slice(0, eqIdx)}=[REDACTED]`);
+      continue;
+    }
+    const standaloneKv = s.match(STANDALONE_SECRET_KV_RE);
+    if (standaloneKv) {
+      const [, kvKey, kvVal] = standaloneKv;
+      safeArgs.push(ENV_VAR_REF_RE.test(kvVal.trim()) ? s : `${kvKey}=[REDACTED]`);
       continue;
     }
     safeArgs.push(scrubUrlsAndSecrets(s));
@@ -275,7 +318,7 @@ function detectPlaintextSecrets(envObj: unknown, args: string[], command = ''): 
       const val = String(v ?? '').trim();
       if (!val) continue;
       // References like ${ENV_VAR} or $ENV_VAR are safe; literal secret values are flagged
-      if (/^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/.test(val)) continue;
+      if (ENV_VAR_REF_RE.test(val)) continue;
       if (SECRET_KEY_PATTERN.test(k) && val.length >= 8) return true;
       if (SECRET_VALUE_PATTERN.test(val) || URL_USERINFO_PATTERN.test(val)) {
         SECRET_VALUE_PATTERN.lastIndex = 0;
@@ -285,21 +328,48 @@ function detectPlaintextSecrets(envObj: unknown, args: string[], command = ''): 
     }
   }
   const allTokens = [command, ...args];
-  let expectSecretVal = false;
+  let expectMode: 'none' | 'secret' | 'env' = 'none';
   for (const tok of allTokens) {
     const s = String(tok || '');
-    if (expectSecretVal) {
-      expectSecretVal = false;
-      if (s && !/^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/.test(s)) return true;
+    if (expectMode !== 'none') {
+      const mode = expectMode;
+      expectMode = 'none';
+      if (mode === 'env') {
+        const eqIdx = s.indexOf('=');
+        if (eqIdx > 0) {
+          const envKey = s.slice(0, eqIdx);
+          const envVal = s.slice(eqIdx + 1).trim();
+          if (envVal && !ENV_VAR_REF_RE.test(envVal)) {
+            if (SECRET_KEY_PATTERN.test(envKey) && envVal.length >= 6) return true;
+            if (SECRET_VALUE_PATTERN.test(envVal) || URL_USERINFO_PATTERN.test(envVal) || URL_SENSITIVE_QUERY_PATTERN.test(envVal)) {
+              SECRET_VALUE_PATTERN.lastIndex = 0;
+              URL_USERINFO_PATTERN.lastIndex = 0;
+              URL_SENSITIVE_QUERY_PATTERN.lastIndex = 0;
+              return true;
+            }
+          }
+        }
+        continue;
+      }
+      if (s && !ENV_VAR_REF_RE.test(s.trim())) return true;
+      continue;
+    }
+    if (ENV_FLAG_NEXT_ARG_RE.test(s)) {
+      expectMode = 'env';
       continue;
     }
     if (SECRET_FLAG_NEXT_ARG_RE.test(s)) {
-      expectSecretVal = true;
+      expectMode = 'secret';
       continue;
     }
-    if (/^--?(?:api[-_]?key|token|secret|password|passwd|auth|key|dsn)=.+/i.test(s)) {
-      const val = s.slice(s.indexOf('=') + 1);
-      if (val && !/^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/.test(val)) return true;
+    if (/^--?(?:api[-_]?key|token|secret|password|passwd|auth|key|dsn|database[-_]?url)=.+/i.test(s)) {
+      const val = s.slice(s.indexOf('=') + 1).trim();
+      if (val && !ENV_VAR_REF_RE.test(val)) return true;
+    }
+    const standaloneKv = s.match(STANDALONE_SECRET_KV_RE);
+    if (standaloneKv) {
+      const kvVal = standaloneKv[2].trim();
+      if (kvVal && kvVal.length >= 6 && !ENV_VAR_REF_RE.test(kvVal)) return true;
     }
     if (SECRET_VALUE_PATTERN.test(s) || URL_USERINFO_PATTERN.test(s) || URL_SENSITIVE_QUERY_PATTERN.test(s)) {
       SECRET_VALUE_PATTERN.lastIndex = 0;
@@ -551,7 +621,16 @@ export async function enrichDiscoverReportWithCbom(
 export async function discoverCommand(options: DiscoverOptions = {}): Promise<DiscoverReport> {
   const report = scanLocalMcpConfigs(options);
   const requestedFormat = String(options.format || (options.json ? 'json' : 'terminal')).trim().toLowerCase();
+  const SUPPORTED_DISCOVER_FORMATS = new Set(['terminal', 'json', 'soc2-dc200', 'dc200']);
+  if (!SUPPORTED_DISCOVER_FORMATS.has(requestedFormat)) {
+    console.error(
+      `\n❌ Unsupported --format '${options.format}'. Supported formats: terminal, json, soc2-dc200.\n`
+    );
+    process.exitCode = 1;
+    return report;
+  }
   const isSoc2Dc200 = requestedFormat === 'soc2-dc200' || requestedFormat === 'dc200';
+  const wantsJson = Boolean(options.json) || requestedFormat === 'json';
 
   if (options.cbom || (options.out && !isSoc2Dc200)) {
     await enrichDiscoverReportWithCbom(report, {
@@ -605,7 +684,7 @@ export async function discoverCommand(options: DiscoverOptions = {}): Promise<Di
       // Fail closed when catalog enforcement or an explicit policy file was requested
       // but the signed policy could not be fetched or verified.
       process.exitCode = 1;
-      if (!options.json) {
+      if (!wantsJson) {
         console.error(
           '\n❌ Error: Failed to load or verify organization catalog policy (--enforce-catalog / --policy-file). Failing closed.\n'
         );
@@ -673,13 +752,13 @@ export async function discoverCommand(options: DiscoverOptions = {}): Promise<Di
   if (isSoc2Dc200) {
     const dc200 = buildSoc2Dc200Inventory(report);
     report.soc2Dc200 = dc200.document;
-    const outputText = options.json ? JSON.stringify(dc200.document, null, 2) : dc200.markdown;
+    const outputText = wantsJson ? JSON.stringify(dc200.document, null, 2) : dc200.markdown;
     if (options.out) {
       const resolvedOut = path.resolve(process.cwd(), options.out);
       fs.mkdirSync(path.dirname(resolvedOut), { recursive: true });
       fs.writeFileSync(resolvedOut, outputText, 'utf8');
       report.soc2Dc200WrittenTo = resolvedOut;
-      if (!options.json) {
+      if (!wantsJson) {
         console.log(`\n✅ Wrote SOC 2 DC / TSP 200 AI System Boundary Inventory -> ${resolvedOut}\n`);
       }
     } else {
@@ -688,7 +767,7 @@ export async function discoverCommand(options: DiscoverOptions = {}): Promise<Di
     return report;
   }
 
-  if (options.json) {
+  if (wantsJson) {
     console.log(JSON.stringify(report, null, 2));
   } else {
     console.log(`\n🛡️  ToolVeto Shadow MCP Discovery${options.cbom ? ' + PQC CBOM' : ''} (${report.hostHmac})`);
