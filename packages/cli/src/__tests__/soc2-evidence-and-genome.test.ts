@@ -553,6 +553,56 @@ describe('CLI SOC 2 AI Evidence Suite & RSI Round 1 Security Regression Tests', 
       process.exitCode = 0;
       await exportPolicyCommand(undefined, { demo: true, format: 'bogus-format' as any });
       assert.equal(process.exitCode, 1, 'exportPolicyCommand must fail closed on unknown --format');
+
+      // 7. R4-P1-1: Prepending `{` to tampered .txt cert, deleting ALL control lines, or replacing/deleting JSON wrapper.controls MUST FAIL
+      const bracePrefixedPath = path.join(tmpDir, 'brace-tampered.txt');
+      fs.writeFileSync(bracePrefixedPath, `{${flippedTxt}`, 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: bracePrefixedPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'Malformed `{`-prefixed wrapper must fail closed instead of skipping checks');
+
+      const allDeletedTxt = origTxt.replace(/^.*\[ (?:✅|❌|⚠️|➖|ℹ️) [^\]]+\].*$/gm, '');
+      const allDeletedPath = path.join(tmpDir, 'all-controls-deleted.txt');
+      fs.writeFileSync(allDeletedPath, allDeletedTxt, 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: allDeletedPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'Deleting ALL control lines from plain-text certificate must fail closed');
+
+      const arrayControlsDoc = JSON.parse(fs.readFileSync(jsonCertPath, 'utf8'));
+      arrayControlsDoc.controls = [{ id: 'SOC2-CC6.1', status: 'COMPLIANT' }];
+      const arrayControlsPath = path.join(tmpDir, 'array-controls.json');
+      fs.writeFileSync(arrayControlsPath, JSON.stringify(arrayControlsDoc, null, 2), 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: arrayControlsPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'Replacing JSON wrapper.controls with an array must fail closed');
+
+      const missingControlsDoc = JSON.parse(fs.readFileSync(jsonCertPath, 'utf8'));
+      delete missingControlsDoc.controls;
+      const missingControlsPath = path.join(tmpDir, 'missing-controls.json');
+      fs.writeFileSync(missingControlsPath, JSON.stringify(missingControlsDoc, null, 2), 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: missingControlsPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'Deleting wrapper.controls from JSON evidence packet must fail closed');
+
+      // 8. R4-P2: Inline --header= scrubbing & docker run :latest floating tag detection
+      const headerDockerCfg = path.join(tmpDir, 'header-docker-mcp.json');
+      fs.writeFileSync(
+        headerDockerCfg,
+        JSON.stringify({
+          mcpServers: {
+            hdrSrv: {
+              command: 'docker',
+              args: ['run', '--header=X-API-Key: MyCustomHeaderSecret99', 'mcp/server:latest'],
+            },
+          },
+        }),
+        'utf8'
+      );
+      const discR4 = await discoverCommand({ configPaths: [{ ideClient: 'cursor', filePath: headerDockerCfg }], format: 'json' });
+      const hdrSrv = discR4.servers.find((srv) => srv.serverName === 'hdrSrv');
+      assert.equal(hdrSrv?.commandSignature.includes('MyCustomHeaderSecret99'), false, 'Inline --header= secret must be scrubbed');
+      assert.equal(hdrSrv?.hasPlaintextSecret, true, 'Inline --header= secret must flag hasPlaintextSecret');
+      assert.equal(hdrSrv?.hasFloatingLatest, true, 'docker run :latest must flag hasFloatingLatest');
     } finally {
       process.exitCode = prevExitCode;
       if (prevSecretEnv !== undefined) process.env.TOOLVETO_SIGNING_SECRET = prevSecretEnv;
