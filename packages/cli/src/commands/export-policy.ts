@@ -42,6 +42,7 @@ export interface ExportPolicyOptions {
   evidence?: string;
   secret?: string;
   privateKey?: string;
+  publicKey?: string;
   alg?: string;
 }
 
@@ -51,6 +52,7 @@ export interface WeaveProofGenomeOptions {
   summary?: SuiteSummary;
   signingSecret?: string;
   privateKey?: string;
+  publicKey?: string;
   alg?: string;
   targetDir?: string;
 }
@@ -334,37 +336,152 @@ export function generateWeaveProofGenomeManifest(
   }
   const manifestHash = 'sha256:' + crypto.createHash('sha256').update(canonicalizeJson(perToolHashes)).digest('hex');
 
-  let loadedEvidence: Record<string, any> | null = null;
-  if (options.evidenceFile && fs.existsSync(options.evidenceFile)) {
+  let verifiedEvidencePayload: Record<string, any> | null = null;
+  let verifiedEvidenceJws: string | undefined;
+  let verifiedEvidenceAlg: string | undefined;
+
+  if (options.evidenceFile) {
+    if (!fs.existsSync(options.evidenceFile)) {
+      throw new Error(`Evidence file not found: '${options.evidenceFile}'. Refusing to generate unbound weaveproof-genome/v1.`);
+    }
+    let loadedEvidence: Record<string, any>;
     try {
       loadedEvidence = JSON.parse(fs.readFileSync(options.evidenceFile, 'utf8'));
-    } catch {
-      loadedEvidence = null;
+    } catch (err: any) {
+      throw new Error(`Invalid JSON in --evidence file '${options.evidenceFile}': ${err?.message || String(err)}`);
     }
+
+    // Extract JWS from either ToolVeto JSON evidence or OSCAL 1.1.2 metadata.props
+    let rawJws = typeof loadedEvidence.jws === 'string'
+      ? loadedEvidence.jws
+      : typeof loadedEvidence.attestationJws === 'string'
+        ? loadedEvidence.attestationJws
+        : undefined;
+    if (!rawJws && Array.isArray(loadedEvidence?.['assessment-results']?.metadata?.props)) {
+      const prop = loadedEvidence['assessment-results'].metadata.props.find(
+        (p: any) => p && p.name === 'jws-attestation' && typeof p.value === 'string'
+      );
+      if (prop) rawJws = prop.value;
+    }
+    if (!rawJws || rawJws.trim().split('.').length !== 3) {
+      throw new Error(`Evidence file '${options.evidenceFile}' does not contain a valid 3-segment RFC 7515 JWS token.`);
+    }
+
+    const [hB64, pB64, sB64] = rawJws.trim().split('.');
+    let jwsHeader: Record<string, any>;
+    let jwsPayload: Record<string, any>;
+    try {
+      jwsHeader = JSON.parse(Buffer.from(hB64, 'base64url').toString('utf8'));
+      jwsPayload = JSON.parse(Buffer.from(pB64, 'base64url').toString('utf8'));
+    } catch {
+      throw new Error(`Malformed base64url header/payload in --evidence JWS.`);
+    }
+
+    const alg = String(jwsHeader.alg || '');
+    if (!['ES256', 'EdDSA', 'HS256'].includes(alg)) {
+      throw new Error(`Unsupported JWS algorithm '${alg}' in --evidence file.`);
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expSec = typeof jwsPayload.exp === 'number' && Number.isFinite(jwsPayload.exp) ? jwsPayload.exp : undefined;
+    if (expSec === undefined || nowSec > expSec) {
+      throw new Error(`Evidence JWS in '${options.evidenceFile}' is expired or missing an exp claim.`);
+    }
+
+    // Cryptographic signature verification whenever key material is available (or fail closed when provided)
+    const signingInput = Buffer.from(`${hB64}.${pB64}`, 'utf8');
+    const sigBytes = Buffer.from(sB64, 'base64url');
+    const explicitPubOrPriv = options.publicKey || options.privateKey || process.env.TOOLVETO_PUBLIC_KEY || process.env.TOOLVETO_SIGNING_PRIVATE_KEY;
+    const explicitSecret = options.signingSecret || process.env.TOOLVETO_SIGNING_SECRET;
+
+    if (alg === 'HS256') {
+      if (explicitSecret) {
+        const expected = crypto.createHmac('sha256', explicitSecret).update(signingInput).digest();
+        if (sigBytes.length !== expected.length || !crypto.timingSafeEqual(sigBytes, expected)) {
+          throw new Error(`Evidence JWS HS256 signature verification failed for '${options.evidenceFile}'.`);
+        }
+      }
+    } else if (explicitPubOrPriv) {
+      let rawKey = explicitPubOrPriv;
+      if (fs.existsSync(rawKey) && fs.statSync(rawKey).isFile()) {
+        rawKey = fs.readFileSync(rawKey, 'utf8');
+      }
+      const trimmedKey = rawKey.trim();
+      let pubKeyObj: crypto.KeyObject;
+      if (trimmedKey.startsWith('{')) {
+        const parsedKey = JSON.parse(trimmedKey);
+        const jwkObj = parsedKey.publicKeyJwk || parsedKey.jwk || parsedKey;
+        pubKeyObj = crypto.createPublicKey({ key: jwkObj, format: 'jwk' });
+      } else if (trimmedKey.includes('PRIVATE KEY')) {
+        pubKeyObj = crypto.createPublicKey(crypto.createPrivateKey(trimmedKey));
+      } else {
+        pubKeyObj = crypto.createPublicKey(trimmedKey);
+      }
+
+      if (alg === 'EdDSA') {
+        if (pubKeyObj.asymmetricKeyType !== 'ed25519' || !crypto.verify(null, signingInput, pubKeyObj, sigBytes)) {
+          throw new Error(`Evidence JWS EdDSA signature verification failed for '${options.evidenceFile}'.`);
+        }
+      } else if (alg === 'ES256') {
+        if (
+          pubKeyObj.asymmetricKeyType !== 'ec' ||
+          pubKeyObj.asymmetricKeyDetails?.namedCurve !== 'prime256v1' ||
+          !crypto.verify('sha256', signingInput, { key: pubKeyObj, dsaEncoding: 'ieee-p1363' }, sigBytes)
+        ) {
+          throw new Error(`Evidence JWS ES256 signature verification failed for '${options.evidenceFile}'.`);
+        }
+      }
+    }
+
+    // CRITICAL Consumer-to-Digest Binding: manifestHash in signed JWS MUST match current tools' manifestHash
+    const evidenceManifestHash = typeof jwsPayload.manifestHash === 'string' ? jwsPayload.manifestHash : '';
+    const aBuf = Buffer.from(evidenceManifestHash, 'utf8');
+    const bBuf = Buffer.from(manifestHash, 'utf8');
+    if (!evidenceManifestHash || aBuf.length !== bBuf.length || !crypto.timingSafeEqual(aBuf, bBuf)) {
+      throw new Error(
+        `Evidence manifestHash mismatch (attestation transplant blocked): evidence JWS binds '${evidenceManifestHash || 'missing'}' but target tools compute '${manifestHash}'.`
+      );
+    }
+
+    verifiedEvidencePayload = jwsPayload;
+    verifiedEvidenceJws = rawJws.trim();
+    verifiedEvidenceAlg = alg;
   }
 
   const suiteSummary = options.summary || runSuiteOnTools(options.targetDir || 'weaveproof-genome', tools);
   const resultsDigest =
-    (typeof loadedEvidence?.resultsDigest === 'string' && loadedEvidence.resultsDigest) ||
+    (typeof verifiedEvidencePayload?.resultsDigest === 'string' && verifiedEvidencePayload.resultsDigest) ||
     'sha256:' + crypto.createHash('sha256').update(canonicalizeJson(suiteSummary.results)).digest('hex');
   const commitSha =
     options.commitSha ||
-    (typeof loadedEvidence?.commit === 'string' ? loadedEvidence.commit : undefined) ||
+    (typeof verifiedEvidencePayload?.commit === 'string' ? verifiedEvidencePayload.commit : undefined) ||
     resolveGenomeCommitSha(options.targetDir);
 
   const aiucEval = evaluateComplianceControls(suiteSummary.results, AIUC1_CONTROL_MAP);
   const soc2Eval = evaluateComplianceControls(suiteSummary.results, SOC2_AI_CONTROL_MAP);
 
-  const aiucValues = Object.values(aiucEval);
-  const soc2Values = Object.values(soc2Eval);
-  const aiucPassCount = aiucValues.filter((c) => c.status === 'COMPLIANT').length;
-  const aiucFailCount = aiucValues.filter((c) => c.status === 'NON_COMPLIANT' || c.status === 'AT_RISK').length;
-  const soc2PassCount = soc2Values.filter((c) => c.status === 'COMPLIANT').length;
-  const soc2FailCount = soc2Values.filter((c) => c.status === 'NON_COMPLIANT' || c.status === 'AT_RISK').length;
+  // When verified --evidence JWS carries controls, derive counts consistently from the verified JWS payload
+  const verifiedControlsMap =
+    verifiedEvidencePayload?.controls &&
+    typeof verifiedEvidencePayload.controls === 'object' &&
+    !Array.isArray(verifiedEvidencePayload.controls)
+      ? (verifiedEvidencePayload.controls as Record<string, { status?: string }>)
+      : null;
 
-  let jws: string | undefined = typeof loadedEvidence?.jws === 'string' ? loadedEvidence.jws : undefined;
-  let signatureAlgorithm: string | undefined =
-    typeof loadedEvidence?.signatureAlgorithm === 'string' ? loadedEvidence.signatureAlgorithm : undefined;
+  const aiucEntries = verifiedControlsMap
+    ? Object.entries(verifiedControlsMap).filter(([id]) => id.startsWith('AIUC-1') || id.startsWith('OWASP-'))
+    : Object.entries(aiucEval);
+  const soc2Entries = verifiedControlsMap
+    ? Object.entries(verifiedControlsMap).filter(([id]) => id.startsWith('SOC2-'))
+    : Object.entries(soc2Eval);
+
+  const aiucPassCount = aiucEntries.filter(([, c]) => c?.status === 'COMPLIANT').length;
+  const aiucFailCount = aiucEntries.filter(([, c]) => c?.status === 'NON_COMPLIANT' || c?.status === 'AT_RISK').length;
+  const soc2PassCount = soc2Entries.filter(([, c]) => c?.status === 'COMPLIANT').length;
+  const soc2FailCount = soc2Entries.filter(([, c]) => c?.status === 'NON_COMPLIANT' || c?.status === 'AT_RISK').length;
+
+  let jws: string | undefined = verifiedEvidenceJws;
+  let signatureAlgorithm: string | undefined = verifiedEvidenceAlg;
 
   if (!jws) {
     try {
@@ -399,32 +516,38 @@ export function generateWeaveProofGenomeManifest(
     }
   }
 
+  const getSoc2Status = (id: string): string =>
+    verifiedControlsMap?.[id]?.status || soc2Eval[id]?.status || 'NOT_APPLICABLE';
+
   const preDeployAttestation = {
     schema: 'toolveto-predeploy-attestation/v1',
     ...(commitSha ? { commit: commitSha } : {}),
     manifestHash,
     resultsDigest,
-    score: typeof loadedEvidence?.score === 'number' ? loadedEvidence.score : suiteSummary.score,
-    tier: typeof loadedEvidence?.tier === 'string' ? loadedEvidence.tier : suiteSummary.tier,
+    score: typeof verifiedEvidencePayload?.score === 'number' ? verifiedEvidencePayload.score : suiteSummary.score,
+    tier: typeof verifiedEvidencePayload?.tier === 'string' ? verifiedEvidencePayload.tier : suiteSummary.tier,
     fatalVetoTriggered:
-      typeof loadedEvidence?.fatalVetoTriggered === 'boolean'
-        ? loadedEvidence.fatalVetoTriggered
+      typeof verifiedEvidencePayload?.fatalVetoTriggered === 'boolean'
+        ? verifiedEvidencePayload.fatalVetoTriggered
         : Boolean(suiteSummary.fatalVetoTriggered),
     aiuc1: {
       passCount: aiucPassCount,
       failCount: aiucFailCount,
-      totalControls: aiucValues.length,
+      totalControls: aiucEntries.length,
     },
     soc2: {
       framing: 'SOC2-Readiness (AICPA TQA 9561 / 2027 TSC)',
       passCount: soc2PassCount,
       failCount: soc2FailCount,
-      totalControls: soc2Values.length,
-      cc8_1Status: soc2Eval['SOC2-CC8.1']?.status || 'NOT_APPLICABLE',
-      cc9_2Status: soc2Eval['SOC2-CC9.2']?.status || 'NOT_APPLICABLE',
-      cc6_8Status: soc2Eval['SOC2-CC6.8']?.status || 'NOT_APPLICABLE',
+      totalControls: soc2Entries.length,
+      cc8_1Status: getSoc2Status('SOC2-CC8.1'),
+      cc9_2Status: getSoc2Status('SOC2-CC9.2'),
+      cc6_8Status: getSoc2Status('SOC2-CC6.8'),
       criteria: Object.fromEntries(
-        Object.entries(soc2Eval).map(([k, v]) => [k, { status: v.status, passed: v.passedChecks.length, failed: v.failedChecks.length }])
+        Object.entries(soc2Eval).map(([k, v]) => [
+          k,
+          { status: getSoc2Status(k), passed: v.passedChecks.length, failed: v.failedChecks.length },
+        ])
       ),
     },
     signed: Boolean(jws),
@@ -853,26 +976,34 @@ export async function exportPolicyCommand(
   }
 
   const nemoBundle = isNemoFormat ? generateNemoGuardrailsBundle(tools) : null;
-  const policyText =
-    format === 'opa' || format === 'rego'
-      ? generateOpaRegoPolicy(tools)
-      : format === 'weaveproof-genome' || format === 'genome'
-        ? generateWeaveProofGenomeManifest(tools, {
-            evidenceFile: options.evidence,
-            signingSecret: options.secret,
-            privateKey: options.privateKey,
-            alg: options.alg,
-            targetDir: target,
-          })
-        : format === 'weaveproof'
-          ? generateWeaveProofCedarPolicy(tools)
-          : isOpenShellFormat
-            ? generateNvidiaOpenShellPolicy(tools)
-            : isNemoFormat && nemoBundle
-              ? format === 'colang'
-                ? nemoBundle.colangFlows
-                : nemoBundle.combinedText
-              : generateCedarPolicy(tools);
+  let policyText: string;
+  try {
+    policyText =
+      format === 'opa' || format === 'rego'
+        ? generateOpaRegoPolicy(tools)
+        : format === 'weaveproof-genome' || format === 'genome'
+          ? generateWeaveProofGenomeManifest(tools, {
+              evidenceFile: options.evidence,
+              signingSecret: options.secret,
+              privateKey: options.privateKey,
+              publicKey: options.publicKey,
+              alg: options.alg,
+              targetDir: target,
+            })
+          : format === 'weaveproof'
+            ? generateWeaveProofCedarPolicy(tools)
+            : isOpenShellFormat
+              ? generateNvidiaOpenShellPolicy(tools)
+              : isNemoFormat && nemoBundle
+                ? format === 'colang'
+                  ? nemoBundle.colangFlows
+                  : nemoBundle.combinedText
+                : generateCedarPolicy(tools);
+  } catch (err: any) {
+    console.error(`\n❌ Policy Export Error: ${err?.message || String(err)}\n`);
+    process.exitCode = 1;
+    return;
+  }
 
   if (options.output) {
     const outPath = path.resolve(process.cwd(), options.output);

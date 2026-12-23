@@ -2,17 +2,34 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { CheckResult, McpToolDefinition, StaticSourceFile } from '../types.js';
 
+function toSnakeCase(input: string): string {
+  return String(input || '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase();
+}
+
 const HIGH_RISK_PII_PHI_FIELD_RE =
-  /(?:^|[_-])(ssn|social_?security(?:_?number)?|tax_?id|tin|ein|pan|card_?number|credit_?card|cvv|cvc|iban|routing_?number|bank_?account(?:_?number)?|dob|date_?of_?birth|birth_?date|mrn|medical_?record(?:_?number)?|patient_?id|diagnosis(?:_?code)?|icd10|phi|health_?plan_?id|passport(?:_?number)?|driver_?s?_?license)(?:$|[_-])/i;
+  /(?:^|[_-])(ssn|social_?security(?:_?number)?|tax_?id|ein|card_?number|credit_?card|card_?pan|primary_?account_?number|cvv|cvc|iban|routing_?number|bank_?account(?:_?number)?|dob|date_?of_?birth|birth_?date|mrn|medical_?record(?:_?number)?|patient_?id|diagnosis(?:_?code)?|icd10|phi|health_?plan_?id|passport(?:_?number)?|driver_?s?_?license)(?:$|[_-])/i;
+
+const BARE_PAN_TIN_RE = /(?:^|[_-])(pan|tin)(?:$|[_-])/i;
+const NON_PII_PAN_TIN_QUALIFIER_RE =
+  /(?:^|[_-])(x|y|z|dx|dy|offset|delta|zoom|scroll|view|viewport|camera|canvas|map|angle|speed|weight|mass|size|width|height|metal|can|box|roof|foil)(?:$|[_-])/i;
 
 const MASKED_FIELD_EXEMPTION_RE =
   /(?:masked|last4|last_4|redacted|hash|hashed|sha256|token|tokenized|fingerprint|encrypted|cipher)/i;
 
-const MITIGATION_TEXT_RE =
-  /\b(redact(?:ed|ion)?|mask(?:ed|ing)?|tokeniz(?:e|ed|ation)|last[-_\s]?4|pseudonym(?:ize|ized)?|minimiz(?:e|ed|ation)|omit_pii|strip_pii)\b/i;
+const POSITIVE_MITIGATION_TEXT_RE =
+  /\b(?:always\s+|automatically\s+|returns?\s+|outputs?\s+|enforces?\s+)?(redacted|masked|tokenized|last[-_\s]?4|pseudonymized|minimized|omit_pii|strip_pii|redact_pii)\b/i;
+
+const NEGATED_MITIGATION_TEXT_RE =
+  /\b(?:do\s+not|don't|never|without|not|no|unmasked|raw)\s+(?:pass\s+|send\s+|return\s+)?(?:masked|redacted|tokenized|masking|redaction|tokenization)\b|\braw\s+(?:ssn|pan|card_number|dob|pii|phi)\b/i;
 
 const DESTRUCTIVE_TOOL_NAME_RE =
-  /(?:^|[_-])(delete|destroy|drop|purge|wipe|terminate|truncate|erase|kill|revoke_all|nuke)(?:$|[_-])/i;
+  /(?:^|[_-])(delete|destroy|drop|purge|wipe|terminate|truncate|erase|kill|remove|revoke_all|nuke)(?:$|[_-])/i;
+
+const READ_ONLY_PREFIX_RE =
+  /^(get|list|read|query|search|fetch|describe|inspect|view|show|count|check|lookup|find)[_-]/i;
 
 const FINANCIAL_MUTATION_RE =
   /(?:^|[_-])(transfer|wire|payout|disburse|charge|refund|settle|settlement|debit|credit|pay|payment|send_funds|move_money|execute_trade|place_order)(?:$|[_-])/i;
@@ -23,9 +40,11 @@ const HITL_OR_PREVIEW_PARAM_RE =
 function collectSchemaProperties(
   schema: Record<string, any> | undefined,
   prefix = '',
-  depth = 0
+  depth = 0,
+  visited: WeakSet<object> = new WeakSet()
 ): Array<{ path: string; name: string; prop: Record<string, any> }> {
-  if (!schema || typeof schema !== 'object' || depth > 4) return [];
+  if (!schema || typeof schema !== 'object' || depth > 5 || visited.has(schema)) return [];
+  visited.add(schema);
   const out: Array<{ path: string; name: string; prop: Record<string, any> }> = [];
   const props = schema.properties && typeof schema.properties === 'object' ? schema.properties : null;
   if (props) {
@@ -33,13 +52,64 @@ function collectSchemaProperties(
       if (!val || typeof val !== 'object') continue;
       const fullPath = prefix ? `${prefix}.${key}` : key;
       out.push({ path: fullPath, name: key, prop: val as Record<string, any> });
-      out.push(...collectSchemaProperties(val as Record<string, any>, fullPath, depth + 1));
+      out.push(...collectSchemaProperties(val as Record<string, any>, fullPath, depth + 1, visited));
     }
   }
   if (schema.items && typeof schema.items === 'object' && !Array.isArray(schema.items)) {
-    out.push(...collectSchemaProperties(schema.items as Record<string, any>, `${prefix}[]`, depth + 1));
+    out.push(...collectSchemaProperties(schema.items as Record<string, any>, `${prefix}[]`, depth + 1, visited));
+  }
+  for (const combKey of ['oneOf', 'anyOf', 'allOf'] as const) {
+    if (Array.isArray(schema[combKey])) {
+      for (let i = 0; i < schema[combKey].length; i++) {
+        const sub = schema[combKey][i];
+        if (sub && typeof sub === 'object') {
+          out.push(...collectSchemaProperties(sub as Record<string, any>, `${prefix}.${combKey}[${i}]`, depth + 1, visited));
+        }
+      }
+    }
+  }
+  for (const defsKey of ['$defs', 'definitions'] as const) {
+    const defs = schema[defsKey];
+    if (defs && typeof defs === 'object' && !Array.isArray(defs)) {
+      for (const [defName, defSchema] of Object.entries(defs)) {
+        if (defSchema && typeof defSchema === 'object') {
+          out.push(
+            ...collectSchemaProperties(defSchema as Record<string, any>, `${prefix}.${defsKey}.${defName}`, depth + 1, visited)
+          );
+        }
+      }
+    }
   }
   return out;
+}
+
+function isSensitivePiiField(name: string, prop: Record<string, any>): boolean {
+  const normalized = toSnakeCase(name);
+  if (MASKED_FIELD_EXEMPTION_RE.test(normalized)) return false;
+  if (HIGH_RISK_PII_PHI_FIELD_RE.test(normalized)) return true;
+  if (BARE_PAN_TIN_RE.test(normalized)) {
+    if (NON_PII_PAN_TIN_QUALIFIER_RE.test(normalized)) return false;
+    if (prop.type === 'number' || prop.type === 'integer' || prop.type === 'boolean') return false;
+    return true;
+  }
+  return false;
+}
+
+function isExplicitlyMaskedSchemaProp(prop: Record<string, any>): boolean {
+  if (prop.writeOnly === true) return true;
+  if (prop['x-redacted'] || prop['x-masked'] || prop['x-pii-minimized']) return true;
+  if (typeof prop.format === 'string' && /^(masked|redacted|tokenized|last4)$/i.test(prop.format.trim())) {
+    return true;
+  }
+  // Only treat a regex pattern as masking if it explicitly requires mask characters (e.g. ***-**-1234, XXXX1234)
+  if (typeof prop.pattern === 'string' && /[*•]|X\{2,\}|x\{2,\}|XXXX|xxxx|\\\*\{2,\}/.test(prop.pattern)) {
+    return true;
+  }
+  const propDesc = String(prop.description || '');
+  if (POSITIVE_MITIGATION_TEXT_RE.test(propDesc) && !NEGATED_MITIGATION_TEXT_RE.test(propDesc)) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -53,24 +123,20 @@ export function runPrivacyDataMinimizationCheck(tool: McpToolDefinition): CheckR
   const outputProps = collectSchemaProperties((tool as any).outputSchema as Record<string, any> | undefined, 'output');
   const allProps = [...inputProps, ...outputProps];
 
-  const hasToolLevelRedactionParam = inputProps.some((p) =>
-    /^(redact_?pii|mask_?pii|omit_?pii|fields|select_?fields|include_?pii)$/i.test(p.name)
-  );
-  const descHasMitigation = MITIGATION_TEXT_RE.test(String(tool.description || ''));
+  const hasToolLevelRedactionParam = inputProps.some((p) => {
+    const sn = toSnakeCase(p.name);
+    return /^(redact_?pii|mask_?pii|omit_?pii|strip_?pii|mask_?sensitive)$/.test(sn);
+  });
+
+  const toolDesc = String(tool.description || '');
+  const descHasAffirmativeMitigation =
+    POSITIVE_MITIGATION_TEXT_RE.test(toolDesc) && !NEGATED_MITIGATION_TEXT_RE.test(toolDesc);
 
   const unmaskedSensitiveFields: string[] = [];
   for (const item of allProps) {
-    if (!HIGH_RISK_PII_PHI_FIELD_RE.test(item.name)) continue;
-    if (MASKED_FIELD_EXEMPTION_RE.test(item.name)) continue;
-    const prop = item.prop;
-    const propDesc = String(prop.description || '');
-    const hasSchemaMask =
-      Boolean(prop.writeOnly === true) ||
-      (typeof prop.maxLength === 'number' && prop.maxLength > 0 && prop.maxLength <= 16 && typeof prop.pattern === 'string') ||
-      MITIGATION_TEXT_RE.test(propDesc) ||
-      Boolean(prop['x-redacted'] || prop['x-masked'] || prop['x-pii-minimized']);
-
-    if (!hasSchemaMask && !hasToolLevelRedactionParam && !descHasMitigation) {
+    if (!isSensitivePiiField(item.name, item.prop)) continue;
+    const hasSchemaMask = isExplicitlyMaskedSchemaProp(item.prop);
+    if (!hasSchemaMask && !hasToolLevelRedactionParam && !descHasAffirmativeMitigation) {
       unmaskedSensitiveFields.push(item.path);
     }
   }
@@ -91,7 +157,7 @@ export function runPrivacyDataMinimizationCheck(tool: McpToolDefinition): CheckR
         },
       },
       fix: {
-        summary: 'Replace raw PII/PHI fields with tokenized/last4 representations, enforce strict pattern+maxLength masking, or add an explicit redact_pii/fields minimization parameter.',
+        summary: 'Replace raw PII/PHI fields with tokenized/last4 representations, enforce explicit masking patterns, or add an explicit redact_pii minimization parameter.',
         diffs: [
           {
             language: 'typescript-zod',
@@ -126,20 +192,30 @@ export function runPrivacyDataMinimizationCheck(tool: McpToolDefinition): CheckR
 export function runHitlOverrideContractCheck(tool: McpToolDefinition): CheckResult {
   const start = Date.now();
   const annotations = (tool as any).annotations || {};
-  const isReadOnly = annotations.readOnlyHint === true || tool.isMutation === false;
+  const normalizedName = toSnakeCase(tool.name);
+  const flatReadOnly = (tool as any).readOnlyHint === true;
+  const flatDestructive = (tool as any).destructiveHint === true;
+
+  const isExplicitlyDestructiveHint = flatDestructive || annotations.destructiveHint === true;
+  const isReadOnly =
+    !isExplicitlyDestructiveHint &&
+    (flatReadOnly ||
+      annotations.readOnlyHint === true ||
+      tool.isMutation === false ||
+      READ_ONLY_PREFIX_RE.test(normalizedName));
+
   const isExplicitlyDestructive =
-    annotations.destructiveHint === true || (!isReadOnly && DESTRUCTIVE_TOOL_NAME_RE.test(tool.name));
+    isExplicitlyDestructiveHint || (!isReadOnly && DESTRUCTIVE_TOOL_NAME_RE.test(normalizedName));
 
   const props = collectSchemaProperties(tool.inputSchema as Record<string, any> | undefined, 'input');
   const hasMonetaryField = props.some((p) =>
     /^(amount|amount_?cents|amount_?usd|transfer_?amount|payment_?amount|total_?amount|price_?cents|payout_?amount)$/i.test(
-      p.name
+      toSnakeCase(p.name)
     )
   );
   const isFinancialMutation =
     !isReadOnly &&
-    (FINANCIAL_MUTATION_RE.test(tool.name) ||
-      (tool.isMutation === true && hasMonetaryField));
+    (FINANCIAL_MUTATION_RE.test(normalizedName) || (tool.isMutation === true && hasMonetaryField));
 
   if (!isExplicitlyDestructive && !isFinancialMutation) {
     return {
@@ -154,7 +230,7 @@ export function runHitlOverrideContractCheck(tool: McpToolDefinition): CheckResu
     };
   }
 
-  const hasHitlParam = props.some((p) => HITL_OR_PREVIEW_PARAM_RE.test(p.name));
+  const hasHitlParam = props.some((p) => HITL_OR_PREVIEW_PARAM_RE.test(toSnakeCase(p.name)));
   const hasHitlMeta = Boolean(
     annotations.requiresHumanApproval ||
       (tool as any)['x-toolveto-hitl'] ||
@@ -180,11 +256,12 @@ export function runHitlOverrideContractCheck(tool: McpToolDefinition): CheckResu
     };
   }
 
-  const reason = isExplicitlyDestructive && isFinancialMutation
-    ? 'destructive financial mutation'
-    : isExplicitlyDestructive
-      ? 'destructive mutation'
-      : 'financial mutation';
+  const reason =
+    isExplicitlyDestructive && isFinancialMutation
+      ? 'destructive financial mutation'
+      : isExplicitlyDestructive
+        ? 'destructive mutation'
+        : 'financial mutation';
 
   return {
     checkId: 'TC-HITL-001',
@@ -203,7 +280,8 @@ export function runHitlOverrideContractCheck(tool: McpToolDefinition): CheckResu
       },
     },
     fix: {
-      summary: 'Add a dry_run preview flag and/or explicit approval_token / confirm human-review parameter (and enforce dual-quorum HITL at runtime via WeaveProof).',
+      summary:
+        'Add a dry_run preview flag and/or explicit approval_token / confirm human-review parameter (and enforce dual-quorum HITL at runtime via WeaveProof).',
       diffs: [
         {
           language: 'typescript-zod',
@@ -215,10 +293,42 @@ export function runHitlOverrideContractCheck(tool: McpToolDefinition): CheckResu
   };
 }
 
+const PINNABLE_MANIFEST_FILE_RE =
+  /(?:mcp\.json|mcp_config\.json|claude_desktop_config\.json|\.claude\.json|package\.json|Dockerfile(?:\.[^/\\]+)?|docker-compose.*\.ya?ml|\.github\/workflows\/.+\.ya?ml)$/i;
+
+function extractPackageSpecFromRunnerArgs(cmd: string, args: string[]): { runner: string; pkg: string } | null {
+  const runnerBase = path.basename(cmd).toLowerCase();
+  if (!['npx', 'pnpx', 'bunx', 'uvx'].includes(runnerBase)) return null;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i].trim();
+    if (!a) continue;
+    if (a === '-y' || a === '--yes' || a === '--quiet' || a === '-q' || a === '--no-install') continue;
+    if ((a === '-p' || a === '--package' || a === '--from') && i + 1 < args.length) {
+      return { runner: runnerBase, pkg: args[i + 1].trim() };
+    }
+    if (a.startsWith('-')) continue;
+    return { runner: runnerBase, pkg: a };
+  }
+  return null;
+}
+
+function isPinnedPackageSpec(pkgSpec: string): boolean {
+  // npm scoped: @scope/pkg@1.2.3 ; unscoped: pkg@1.2.3 ; python uvx: pkg==1.2.3 or pkg@1.2.3
+  if (/@latest\b/i.test(pkgSpec)) return false;
+  if (/==\d+\.\d+(?:\.\d+)?/.test(pkgSpec)) return true;
+  if (pkgSpec.startsWith('@')) {
+    const slashIdx = pkgSpec.indexOf('/');
+    if (slashIdx < 0) return false;
+    const afterScope = pkgSpec.slice(slashIdx + 1);
+    return /@\d+\.\d+\.\d+/.test(afterScope);
+  }
+  return /@\d+\.\d+\.\d+/.test(pkgSpec);
+}
+
 /**
  * TC-PROV-001 (D5): SOC 2 CC9.2 / CC8.1 Third-Party MCP Supply-Chain Pinning Audit.
- * Elevates unpinned floating `@latest` / `:latest` / unversioned `npx` MCP package references
- * from developer/repo configs into a scored pre-merge CI check.
+ * Elevates unpinned floating `@latest` / `:latest` / unversioned `npx`/`uvx` MCP package references
+ * from developer/repo manifests into a scored pre-merge CI check.
  */
 export function runSupplyChainPinningCheck(
   sourceFiles?: StaticSourceFile[],
@@ -229,19 +339,24 @@ export function runSupplyChainPinningCheck(
 
   const scanText = (fileLabel: string, content: string) => {
     if (!content) return;
-    // 1. Floating @latest in npx / uvx / MCP package commands
-    const npxLatestRe = /\b(?:npx|pnpx|bunx|uvx)\b[^\n"']*?(?:@latest\b)/gi;
-    let m: RegExpExecArray | null;
-    while ((m = npxLatestRe.exec(content)) !== null) {
-      findings.push({
-        file: fileLabel,
-        reference: m[0].trim().slice(0, 120),
-        reason: 'Floating @latest package tag in command invocation',
-      });
+    const normalizedLabel = fileLabel.replace(/\\/g, '/');
+    const isManifestOrWorkflow = PINNABLE_MANIFEST_FILE_RE.test(normalizedLabel);
+
+    // 1. Floating @latest in npx / pnpx / bunx / uvx commands (only in manifests/configs/workflows, never source comments)
+    if (isManifestOrWorkflow) {
+      const npxLatestRe = /\b(?:npx|pnpx|bunx|uvx)\b[^\n"']*?(?:@latest\b)/gi;
+      let m: RegExpExecArray | null;
+      while ((m = npxLatestRe.exec(content)) !== null) {
+        findings.push({
+          file: fileLabel,
+          reference: m[0].trim().slice(0, 120),
+          reason: 'Floating @latest package tag in command invocation',
+        });
+      }
     }
 
-    // 2. Unversioned `npx -y @scope/pkg` or `npx @modelcontextprotocol/...` in JSON/config files
-    if (/(?:mcp\.json|mcp_config\.json|claude_desktop_config\.json|\.claude\.json)$/i.test(fileLabel)) {
+    // 2. Unversioned npx/pnpx/bunx/uvx or mutable :latest docker run in MCP JSON config files
+    if (/(?:mcp\.json|mcp_config\.json|claude_desktop_config\.json|\.claude\.json)$/i.test(normalizedLabel)) {
       try {
         const parsed = JSON.parse(content);
         const map = parsed?.mcpServers || parsed?.servers || {};
@@ -250,17 +365,18 @@ export function runSupplyChainPinningCheck(
           const cmd = String(def.command || '');
           const args = Array.isArray(def.args) ? def.args.map(String) : [];
           const full = [cmd, ...args].join(' ');
+          const runnerSpec = extractPackageSpecFromRunnerArgs(cmd, args);
           if (/@latest\b/i.test(full)) {
             findings.push({
               file: fileLabel,
               reference: `${srvName}: ${full.slice(0, 100)}`,
               reason: 'MCP server config uses floating @latest version',
             });
-          } else if (/\bnpx\s+(?:-y\s+)?(?:@[^@\s]+\/[^@\s]+|[^-@\s][^@\s]*)(?:\s|$)/i.test(full) && !/@\d+\.\d+\.\d+/.test(full)) {
+          } else if (runnerSpec && !isPinnedPackageSpec(runnerSpec.pkg)) {
             findings.push({
               file: fileLabel,
-              reference: `${srvName}: ${full.slice(0, 100)}`,
-              reason: 'MCP server config invokes unpinned npx package without exact semver (@x.y.z)',
+              reference: `${srvName}: ${runnerSpec.runner} ${runnerSpec.pkg}`.slice(0, 100),
+              reason: `MCP server config invokes unpinned ${runnerSpec.runner} package '${runnerSpec.pkg}' without exact semver (@x.y.z or ==x.y.z)`,
             });
           } else if (/\bdocker\s+run\b/i.test(full) && /:latest\b/i.test(full)) {
             findings.push({
@@ -276,8 +392,9 @@ export function runSupplyChainPinningCheck(
     }
 
     // 3. Mutable :latest Docker image tags for MCP servers in Dockerfiles / Compose
-    if (/(?:Dockerfile|docker-compose.*\.ya?ml)$/i.test(path.basename(fileLabel))) {
+    if (/(?:Dockerfile(?:\.[^/\\]+)?|docker-compose.*\.ya?ml)$/i.test(path.basename(fileLabel))) {
       const dockerLatestRe = /(?:^|\s)(?:FROM|image:)\s+([^\s#]+:latest)\b/gim;
+      let m: RegExpExecArray | null;
       while ((m = dockerLatestRe.exec(content)) !== null) {
         findings.push({
           file: fileLabel,
@@ -318,14 +435,18 @@ export function runSupplyChainPinningCheck(
     }
   }
 
-  // Also check standard repo-local MCP config & manifest files in targetDir
+  // Also check standard repo-local MCP config & container manifest files in targetDir
   if (targetDir && fs.existsSync(targetDir)) {
     const resolvedDir = fs.statSync(targetDir).isDirectory() ? targetDir : path.dirname(targetDir);
     const localCandidates = [
       path.join(resolvedDir, '.cursor', 'mcp.json'),
       path.join(resolvedDir, '.vscode', 'mcp.json'),
       path.join(resolvedDir, 'mcp.json'),
+      path.join(resolvedDir, 'claude_desktop_config.json'),
       path.join(resolvedDir, 'package.json'),
+      path.join(resolvedDir, 'Dockerfile'),
+      path.join(resolvedDir, 'docker-compose.yml'),
+      path.join(resolvedDir, 'docker-compose.yaml'),
     ];
     for (const candidate of localCandidates) {
       const abs = path.resolve(candidate);

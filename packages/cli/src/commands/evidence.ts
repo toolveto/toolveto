@@ -161,7 +161,8 @@ export function resolveEvidenceSigningMaterial(options: EvidenceOptions): Resolv
     requestedAlgClean === 'ed25519' ||
     requestedAlgClean === 'eddsa' ||
     requestedAlgClean === 'es256' ||
-    requestedAlgClean === 'ecdsa';
+    requestedAlgClean === 'ecdsa' ||
+    requestedAlgClean === 'p-256';
 
   if (wantsAsymmetric) {
     if (rawPrivateKey) {
@@ -170,8 +171,12 @@ export function resolveEvidenceSigningMaterial(options: EvidenceOptions): Resolv
       if (alg === 'EdDSA' && priv.asymmetricKeyType !== 'ed25519') {
         throw new Error(`Signing key type '${priv.asymmetricKeyType}' does not match --alg ed25519 (EdDSA).`);
       }
-      if (alg === 'ES256' && priv.asymmetricKeyType !== 'ec') {
-        throw new Error(`Signing key type '${priv.asymmetricKeyType}' does not match --alg es256 (ES256).`);
+      if (alg === 'ES256') {
+        if (priv.asymmetricKeyType !== 'ec' || priv.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+          throw new Error(
+            `Signing key type '${priv.asymmetricKeyType}' (curve '${priv.asymmetricKeyDetails?.namedCurve || 'none'}') does not match --alg es256 (NIST P-256 / prime256v1 required).`
+          );
+        }
       }
       const pub = crypto.createPublicKey(priv);
       const jwk = pub.export({ format: 'jwk' }) as Record<string, unknown>;
@@ -422,15 +427,30 @@ function tryLoadVerifiedPrecomputedSummary(
 }
 
 export async function evidenceCommand(
-  targetOrOptions: string | EvidenceOptions = {},
+  targetOrOptions?: string | EvidenceOptions,
   maybeOptions: EvidenceOptions = {}
 ): Promise<void> {
   const options: EvidenceOptions =
     typeof targetOrOptions === 'string'
       ? { ...maybeOptions, target: targetOrOptions || maybeOptions.target }
-      : targetOrOptions;
+      : targetOrOptions && typeof targetOrOptions === 'object'
+        ? { ...maybeOptions, ...targetOrOptions }
+        : { ...maybeOptions };
 
   const format = options.format || 'aiuc1';
+  const SUPPORTED_FORMATS = new Set(['aiuc1', 'owasp', 'soc2', 'soc2-aiuc1', 'oscal', 'json']);
+  const requestedFormatTokens = String(format)
+    .split(',')
+    .map((f) => f.trim().toLowerCase())
+    .filter(Boolean);
+  const unknownFormats = requestedFormatTokens.filter((f) => !SUPPORTED_FORMATS.has(f));
+  if (unknownFormats.length > 0) {
+    console.error(
+      `\n❌ Unsupported --format value(s): ${unknownFormats.join(', ')}. Supported formats: aiuc1, owasp, soc2, soc2-aiuc1, oscal, json.\n`
+    );
+    process.exitCode = 1;
+    return;
+  }
   const rawTarget = options.target || '.';
   const targetPath = rawTarget.replace(/^stdio:\/\//i, '');
   const resolvedTarget = targetPath.startsWith('http') ? targetPath : path.resolve(process.cwd(), targetPath);
@@ -557,6 +577,31 @@ export async function evidenceCommand(
       'sha256:' + crypto.createHash('sha256').update(canonicalizeJson(summary.results)).digest('hex');
     const subjectLabel = targetPath.startsWith('http') ? targetPath : path.basename(resolvedTarget) || 'mcp-server';
 
+    if (options.emitPublicKey && !signingMaterial.publicKeyJwk) {
+      console.error(
+        `\n❌ --emit-public-key requires an asymmetric algorithm (--alg ed25519 or --alg es256), not symmetric HS256.\n`
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    const compactJwsControls: Record<
+      string,
+      { title: string; status: ControlStatus; checks?: string[]; failedChecks?: string[] }
+    > = {};
+    for (const [cid, ctrl] of Object.entries(controlEvaluations)) {
+      const shortTitle = ctrl.title.length > 56 ? `${ctrl.title.slice(0, 53)}...` : ctrl.title;
+      compactJwsControls[cid] = {
+        title: shortTitle,
+        status: ctrl.status,
+        ...(ctrl.failedChecks.length > 0
+          ? { failedChecks: ctrl.failedChecks.slice(0, 6) }
+          : ctrl.passedChecks.length > 0
+            ? { checks: ctrl.passedChecks.slice(0, 4) }
+            : {}),
+      };
+    }
+
     const attestationPayload: Record<string, unknown> = {
       iss: 'toolveto-evidence-engine',
       sub: subjectLabel,
@@ -573,10 +618,14 @@ export async function evidenceCommand(
       demo: isEphemeralDemoSignature,
       resultsCount: summary.results.length,
       signatureAlgorithm: signingMaterial.alg,
-      frameworks: includeSoc2 && includeAiuc ? ['SOC2-Readiness', 'AIUC-1', 'OWASP-AGENTIC'] : includeSoc2 ? ['SOC2-Readiness'] : ['AIUC-1', 'OWASP-AGENTIC'],
+      frameworks:
+        includeSoc2 && includeAiuc
+          ? ['SOC2-Readiness', 'AIUC-1', 'OWASP-AGENTIC']
+          : includeSoc2
+            ? ['SOC2-Readiness']
+            : ['AIUC-1', 'OWASP-AGENTIC'],
       ...(isEphemeralDemoSignature ? { mode: 'DEMO_PREVIEW_EPHEMERAL_KEY' } : {}),
-      controls: controlEvaluations,
-      ...(includeSoc2 ? { soc2Controls: soc2Evaluations } : {}),
+      controls: compactJwsControls,
       roi: {
         preventedDoubleCharges,
         estimatedSavingsUsd,
@@ -585,6 +634,9 @@ export async function evidenceCommand(
     };
 
     const jws = signAttestationJwsWithMaterial(attestationPayload, signingMaterial);
+    if (jws.length > 8192) {
+      throw new Error(`Signed JWS attestation exceeded 8192-char verification ceiling (${jws.length} chars).`);
+    }
 
     if (options.emitPublicKey && signingMaterial.publicKeyJwk) {
       const pubOut = path.resolve(process.cwd(), options.emitPublicKey);
@@ -629,6 +681,8 @@ export async function evidenceCommand(
       const output = JSON.stringify(
         {
           ...attestationPayload,
+          controls: controlEvaluations,
+          ...(includeSoc2 ? { soc2Controls: soc2Evaluations } : {}),
           ...(includeSoc2
             ? {
                 soc2Readiness: {

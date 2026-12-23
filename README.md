@@ -31,7 +31,7 @@ MCP servers built like traditional APIs inevitably:
 
 ## Quickstart
 
-Run **47 deterministic Free OSS checks across 19 invariant families** (43 `toolveto check` rules + 4 `toolveto doctor` IDE hygiene checks; 54 total checks including 7 paid Cloud SAST rules `SAST-MCP-001..007`) in **<90 seconds for $0** (zero LLM API keys required):
+Run **50 deterministic Free OSS checks across 22 invariant families** (46 `toolveto check` rules + 4 `toolveto doctor` IDE hygiene checks; 57 total checks including 7 paid Cloud SAST rules `SAST-MCP-001..007`) in **<90 seconds for $0** (zero LLM API keys required):
 
 ```bash
 npx toolveto@latest check ./my-mcp-server
@@ -144,7 +144,7 @@ export default shield(myMcpServer, {
 
 ## Open-Core Architecture & Licensing
 
-ToolVeto operates on a **Two-Repository Topology** to guarantee frictionless open-source developer adoption (**47 Free OSS checks**: 43 `check` rules across 19 invariant families + 4 `doctor` IDE supply-chain checks) while strictly safeguarding the proprietary commercial moat (**+7 Paid-Exclusive Cloud SAST checks `SAST-MCP-001..007` = 54 total deterministic checks**, plus Sealed Corpus honeytraps, Org-Wide Fleet Governance `FLEET-GOV-001`, and gVisor runner fleet isolation):
+ToolVeto operates on a **Two-Repository Topology** to guarantee frictionless open-source developer adoption (**50 Free OSS checks**: 46 `check` rules across 22 invariant families + 4 `doctor` IDE supply-chain checks) while strictly safeguarding the proprietary commercial moat (**+7 Paid-Exclusive Cloud SAST checks `SAST-MCP-001..007` = 57 total deterministic checks**, plus Sealed Corpus honeytraps, Org-Wide Fleet Governance `FLEET-GOV-001`, and gVisor runner fleet isolation):
 
 ```text
                                   TOOLVETO ECOSYSTEM

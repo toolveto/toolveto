@@ -153,7 +153,7 @@ npx toolveto@latest fix ./src/mcp-server.ts --apply</div>
 
       <section data-doc-section id="core-concepts">
         <h2>The 5 Behavioral Dimensions</h2>
-        <p>ToolVeto evaluates MCP servers against <strong>47 Free deterministic checks across 19 invariant families</strong> (43 <code>toolveto check</code> D1–D5 rules + 4 <code>toolveto doctor</code> IDE supply-chain checks; expanding to <strong>54 total checks</strong> with Cloud SAST &amp; Fleet Governance plus the Sealed Corpus battery), targeting the exact failure modes discovered in production agent operations:</p>
+        <p>ToolVeto evaluates MCP servers against <strong>50 Free deterministic checks across 22 invariant families</strong> (46 <code>toolveto check</code> D1–D5 rules + 4 <code>toolveto doctor</code> IDE supply-chain checks; expanding to <strong>57 total checks</strong> with Cloud SAST &amp; Fleet Governance plus the Sealed Corpus battery), targeting the exact failure modes discovered in production agent operations:</p>
 
         <h3 id="d1-idempotency"><span class="check-badge badge-d1">D1</span> Idempotency &amp; Concurrency (Weight: 35%)</h3>
         <p>When an LLM agent times out or receives a transient network error, it immediately replays the tool call. Without explicit idempotency keys and atomic backend deduplication, this leads to double-charges and duplicated database records.</p>

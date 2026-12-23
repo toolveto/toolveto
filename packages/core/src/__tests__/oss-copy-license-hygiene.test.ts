@@ -31,8 +31,8 @@ const BANNED_OSS_PATTERNS: Array<{ id: string; pattern: RegExp; reason: string }
   },
   {
     id: 'stale-rule-family-counts',
-    pattern: /\b(?:41\s+deterministic\s+`?toolveto\s+check`?\s+rules|45\s+(?:deterministic\s+)?Free(?:\s+OSS)?\s+(?:deterministic\s+)?checks|18\s+(?:invariant\s+)?families|65\+?\s+total\s+checks)\b/i,
-    reason: 'Canonical counts are 43 check + 4 doctor = 47 Free deterministic checks across 19 invariant families (54 total with Cloud SAST).',
+    pattern: /\b(?:41\s+deterministic\s+`?toolveto\s+check`?\s+rules|43\s+(?:deterministic\s+)?`?toolveto\s+check`?\s+rules|45\s+(?:deterministic\s+)?Free(?:\s+OSS)?\s+(?:deterministic\s+)?checks|47\s+(?:deterministic\s+)?Free(?:\s+OSS)?\s+(?:deterministic\s+)?checks|18\s+(?:invariant\s+)?families|65\+?\s+total\s+checks)\b/i,
+    reason: 'Canonical counts are 46 check + 4 doctor = 50 Free deterministic checks across 22 invariant families (57 total with Cloud SAST).',
   },
   {
     id: 'unverified-compliance-or-kms',

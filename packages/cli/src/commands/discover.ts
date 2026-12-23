@@ -140,12 +140,18 @@ export function buildSoc2Dc200Inventory(report: DiscoverReport): {
     servers: inventoryEntries,
   };
 
+  const escMd = (raw: string): string =>
+    String(raw || '')
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/[|`<>[\]]/g, (ch) => (ch === '|' ? '\\|' : ch === '`' ? "'" : `\\${ch}`))
+      .trim();
+
   const rows =
     inventoryEntries.length > 0
       ? inventoryEntries
           .map(
             (e) =>
-              `| \`${e.ideClient}\` | \`${e.serverName}\` | \`${e.commandSignature.replace(/\|/g, '\\|')}\` | \`${e.manifestSha256.slice(0, 12)}\` | ${e.floatingLatestRisk ? '⚠️ FLOATING `@latest`' : '✅ Pinned'} | ${e.runtimeShieldWrapped ? '✅ Shielded' : '⚠️ Unwrapped'} | **${e.catalogStatus}** | ${e.transport} (${e.hndlPriority}) |`
+              `| \`${escMd(e.ideClient)}\` | \`${escMd(e.serverName)}\` | \`${escMd(e.commandSignature)}\` | \`${escMd(e.manifestSha256.slice(0, 12))}\` | ${e.floatingLatestRisk ? '⚠️ FLOATING `@latest`' : '✅ Pinned'} | ${e.runtimeShieldWrapped ? '✅ Shielded' : '⚠️ Unwrapped'} | **${escMd(e.catalogStatus)}** | ${escMd(e.transport)} (${escMd(e.hndlPriority)}) |`
           )
           .join('\n')
       : '| *(none)* | *(no MCP servers discovered)* | — | — | — | — | — | — |';
@@ -186,7 +192,28 @@ export function buildSoc2Dc200Inventory(report: DiscoverReport): {
 
 const SECRET_KEY_PATTERN = /(key|token|secret|password|passwd|auth|bearer|credential|dsn|private)/i;
 const SECRET_VALUE_PATTERN =
-  /(\b(?:sk_live|sk_test|ghp|gho|xoxb|xoxp|AKIA|tv_live|tv_enroll)_[A-Za-z0-9_-]{8,}\b|Bearer\s+[A-Za-z0-9._-]{16,})/gi;
+  /(\b(?:sk_live|sk_test|rk_live|rk_test|ghp|gho|xoxb|xoxp|tv_live|tv_enroll)_[A-Za-z0-9_-]{8,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bsk-(?:proj|ant|live|test)?-?[A-Za-z0-9_-]{16,}\b|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{35}\b|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b|\b(?:Bearer|Basic)\s+[A-Za-z0-9._+/=-]{12,})/gi;
+const URL_USERINFO_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/)([^/\s@]+:[^/\s@]+)@/gi;
+const URL_SENSITIVE_QUERY_PATTERN = /([?&](?:api[_-]?key|token|secret|password|passwd|auth|key|access_token|sig)=)[^&\s#]+/gi;
+const SECRET_FLAG_NEXT_ARG_RE = /^--?(?:api[-_]?key|token|secret|password|passwd|auth|bearer|header|H|k|key|env|dsn|database[-_]?url)$/i;
+const LOCAL_USER_PATH_RE = /(?:\/(?:Users|home)\/[^/\s"']+(?:\/[^\s"']*)*|[A-Za-z]:\\Users\\[^\\\s"']+(?:\\[^\s"']*)*)/g;
+
+function scrubLocalPaths(input: string): string {
+  return input.replace(LOCAL_USER_PATH_RE, (matched) => {
+    const clean = matched.replace(/\\/g, '/');
+    const base = path.posix.basename(clean) || 'file';
+    return `<LOCAL_PATH>/${base}`;
+  });
+}
+
+function scrubUrlsAndSecrets(input: string): string {
+  let out = String(input || '')
+    .replace(URL_USERINFO_PATTERN, '$1[REDACTED]@')
+    .replace(URL_SENSITIVE_QUERY_PATTERN, '$1[REDACTED]')
+    .replace(SECRET_VALUE_PATTERN, '[REDACTED]');
+  out = scrubLocalPaths(out);
+  return out;
+}
 
 export function computeHostHmac(salt?: string): string {
   const configuredSalt = salt || process.env.TOOLVETO_HOST_SALT;
@@ -203,25 +230,46 @@ export function computeHostHmac(salt?: string): string {
 }
 
 export function sanitizeCommandSignatureZeroSecret(command: string, args: string[]): string {
-  const safeArgs = args.map((arg) => {
-    const s = String(arg || '');
-    if (SECRET_VALUE_PATTERN.test(s)) {
-      SECRET_VALUE_PATTERN.lastIndex = 0;
-      return '[REDACTED]';
+  const safeCommand = scrubUrlsAndSecrets(String(command || ''));
+  const safeArgs: string[] = [];
+  let redactNextArg = false;
+
+  for (const rawArg of args) {
+    const s = String(rawArg || '');
+    if (redactNextArg) {
+      redactNextArg = false;
+      // Preserve header name if `-H "X-API-Key: secret"` format
+      if (/^[A-Za-z0-9_-]+\s*:\s*.+$/.test(s)) {
+        safeArgs.push(`${s.split(':')[0]}: [REDACTED]`);
+      } else if (/^[A-Za-z_][A-Za-z0-9_]*=.+$/.test(s)) {
+        safeArgs.push(`${s.split('=')[0]}=[REDACTED]`);
+      } else {
+        safeArgs.push('[REDACTED]');
+      }
+      continue;
     }
-    if (/^--?(?:api[-_]?key|token|secret|password|auth)=.+/i.test(s)) {
-      return `${s.split('=')[0]}=[REDACTED]`;
+    if (SECRET_FLAG_NEXT_ARG_RE.test(s)) {
+      safeArgs.push(s);
+      redactNextArg = true;
+      continue;
     }
-    return s;
-  });
-  return [command, ...safeArgs]
+    if (/^--?(?:api[-_]?key|token|secret|password|passwd|auth|bearer|key|dsn|database[-_]?url)=.+/i.test(s)) {
+      safeArgs.push(`${s.split('=')[0]}=[REDACTED]`);
+      continue;
+    }
+    safeArgs.push(scrubUrlsAndSecrets(s));
+  }
+
+  return [safeCommand, ...safeArgs]
     .join(' ')
+    .replace(URL_USERINFO_PATTERN, '$1[REDACTED]@')
+    .replace(URL_SENSITIVE_QUERY_PATTERN, '$1[REDACTED]')
     .replace(SECRET_VALUE_PATTERN, '[REDACTED]')
     .trim()
     .slice(0, 320);
 }
 
-function detectPlaintextSecrets(envObj: unknown, args: string[]): boolean {
+function detectPlaintextSecrets(envObj: unknown, args: string[], command = ''): boolean {
   if (envObj && typeof envObj === 'object' && !Array.isArray(envObj)) {
     for (const [k, v] of Object.entries(envObj as Record<string, unknown>)) {
       const val = String(v ?? '').trim();
@@ -229,15 +277,34 @@ function detectPlaintextSecrets(envObj: unknown, args: string[]): boolean {
       // References like ${ENV_VAR} or $ENV_VAR are safe; literal secret values are flagged
       if (/^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/.test(val)) continue;
       if (SECRET_KEY_PATTERN.test(k) && val.length >= 8) return true;
-      if (SECRET_VALUE_PATTERN.test(val)) {
+      if (SECRET_VALUE_PATTERN.test(val) || URL_USERINFO_PATTERN.test(val)) {
         SECRET_VALUE_PATTERN.lastIndex = 0;
+        URL_USERINFO_PATTERN.lastIndex = 0;
         return true;
       }
     }
   }
-  for (const arg of args) {
-    if (SECRET_VALUE_PATTERN.test(String(arg || ''))) {
+  const allTokens = [command, ...args];
+  let expectSecretVal = false;
+  for (const tok of allTokens) {
+    const s = String(tok || '');
+    if (expectSecretVal) {
+      expectSecretVal = false;
+      if (s && !/^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/.test(s)) return true;
+      continue;
+    }
+    if (SECRET_FLAG_NEXT_ARG_RE.test(s)) {
+      expectSecretVal = true;
+      continue;
+    }
+    if (/^--?(?:api[-_]?key|token|secret|password|passwd|auth|key|dsn)=.+/i.test(s)) {
+      const val = s.slice(s.indexOf('=') + 1);
+      if (val && !/^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/.test(val)) return true;
+    }
+    if (SECRET_VALUE_PATTERN.test(s) || URL_USERINFO_PATTERN.test(s) || URL_SENSITIVE_QUERY_PATTERN.test(s)) {
       SECRET_VALUE_PATTERN.lastIndex = 0;
+      URL_USERINFO_PATTERN.lastIndex = 0;
+      URL_SENSITIVE_QUERY_PATTERN.lastIndex = 0;
       return true;
     }
   }
@@ -302,8 +369,24 @@ export function scanLocalMcpConfigs(options: DiscoverOptions = {}): DiscoverRepo
         Boolean(def._toolvetoOriginal) ||
         /\btoolveto\b.*\b(proxy|wrap)\b/i.test(fullRaw) ||
         /@toolveto\/shield/i.test(fullRaw);
-      const hasPlaintextSecret = detectPlaintextSecrets(def.env, args);
-      const hasFloatingLatest = /@latest\b|\bnpx\s+(?:-y\s+)?[^@\s]+(?:\s|$)/i.test(fullRaw) && !/@\d+\.\d+\.\d+/.test(fullRaw);
+      const hasPlaintextSecret = detectPlaintextSecrets(def.env, args, command);
+      const runnerBase = path.basename(command).toLowerCase();
+      let hasUnpinnedRunnerPkg = false;
+      if (['npx', 'pnpx', 'bunx', 'uvx'].includes(runnerBase)) {
+        for (let i = 0; i < args.length; i++) {
+          const a = args[i].trim();
+          if (!a || a === '-y' || a === '--yes' || a === '-q' || a === '--quiet' || a === '--no-install') continue;
+          if ((a === '-p' || a === '--package' || a === '--from') && i + 1 < args.length) {
+            const pkg = args[i + 1].trim();
+            hasUnpinnedRunnerPkg = /@latest\b/i.test(pkg) || !(pkg.startsWith('@') ? /@\d+\.\d+\.\d+/.test(pkg.slice(pkg.indexOf('/') + 1)) : /(@|==)\d+\.\d+/.test(pkg));
+            break;
+          }
+          if (a.startsWith('-')) continue;
+          hasUnpinnedRunnerPkg = /@latest\b/i.test(a) || !(a.startsWith('@') ? /@\d+\.\d+\.\d+/.test(a.slice(a.indexOf('/') + 1)) : /(@|==)\d+\.\d+/.test(a));
+          break;
+        }
+      }
+      const hasFloatingLatest = /@latest\b/i.test(fullRaw) || hasUnpinnedRunnerPkg;
       const commandSignature = sanitizeCommandSignatureZeroSecret(command, args) || serverName;
       const manifestSha256 = crypto
         .createHash('sha256')

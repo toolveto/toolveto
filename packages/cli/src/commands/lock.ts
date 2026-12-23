@@ -254,7 +254,7 @@ export async function lockCommand(targetPath?: string, options: LockCommandOptio
 
   if (options.weaveproof) {
     console.log(
-      `   🛡️  WeaveProof Enterprise Ready: Run \`weaveproof-cli genome import --from-toolveto ${basename}\` to enforce inline SHA-256 tool pinning, @clamp dollar ceilings, and PAT-27 L3/L4 wire equivalence.\n`
+      `   🛡️  WeaveProof Enterprise Ready: Run \`weaveproof-cli genome import --from-toolveto ${basename}\` to enforce inline SHA-256 tool pinning, @clamp dollar ceilings, and L3/L4 wire equivalence.\n`
     );
   } else {
     console.log(`   🛡️  Enforce at runtime via @toolveto/shield or sync drift alerts on ToolVeto Cloud (https://toolveto.ai).\n`);

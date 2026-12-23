@@ -18,9 +18,13 @@ export interface VerifyCommandOptions {
   allowNoExp?: boolean;
 }
 
-function resolveEs256PublicKey(rawOrPath?: string, expectedKid?: string): crypto.KeyObject | null {
-  let raw = rawOrPath || process.env.TOOLVETO_PUBLIC_KEY || process.env.TOOLVETO_ES256_PUBLIC_KEY;
-  if (!raw) {
+function resolveAsymmetricPublicKey(
+  rawOrPath?: string,
+  expectedKid?: string,
+  expectedKty: 'EC' | 'OKP' = 'EC'
+): crypto.KeyObject | null {
+  let raw = rawOrPath || process.env.TOOLVETO_PUBLIC_KEY || (expectedKty === 'EC' ? process.env.TOOLVETO_ES256_PUBLIC_KEY : undefined);
+  if (!raw && expectedKty === 'EC') {
     const defaultKeypairPath = path.join(os.homedir(), '.toolveto', 'keys', 'es256_keypair.json');
     if (fs.existsSync(defaultKeypairPath)) {
       raw = fs.readFileSync(defaultKeypairPath, 'utf8');
@@ -63,9 +67,13 @@ function resolveEs256PublicKey(rawOrPath?: string, expectedKid?: string): crypto
       return crypto.createPublicKey({ key: parsed.jwk, format: 'jwk' });
     }
     if (Array.isArray(parsed.keys)) {
+      const ktyMatches = (k: any) =>
+        expectedKty === 'OKP'
+          ? k.kty === 'OKP' && (!k.crv || k.crv === 'Ed25519')
+          : !k.kty || (k.kty === 'EC' && (!k.crv || k.crv === 'P-256'));
       const matched = expectedKid
-        ? parsed.keys.find((k: any) => k && k.kid === expectedKid && (!k.kty || k.kty === 'EC'))
-        : parsed.keys.find((k: any) => k && (!k.kty || k.kty === 'EC'));
+        ? parsed.keys.find((k: any) => k && k.kid === expectedKid && ktyMatches(k))
+        : parsed.keys.find((k: any) => k && ktyMatches(k));
       if (!matched) return null;
       return crypto.createPublicKey({ key: matched, format: 'jwk' });
     }
@@ -292,6 +300,114 @@ function verifyCertificateWrapperClaims(rawFileContent: string, payload: Record<
       ) {
         return `JSON wrapper tier (${wrapper.tier}) does not match signed JWS payload tier (${payload.tier})`;
       }
+      if (
+        typeof wrapper.fatalVetoTriggered === 'boolean' &&
+        typeof payload.fatalVetoTriggered === 'boolean' &&
+        wrapper.fatalVetoTriggered !== payload.fatalVetoTriggered
+      ) {
+        return `JSON wrapper fatalVetoTriggered (${wrapper.fatalVetoTriggered}) does not match signed JWS payload (${payload.fatalVetoTriggered})`;
+      }
+      if (
+        typeof wrapper.manifestHash === 'string' &&
+        typeof payload.manifestHash === 'string' &&
+        wrapper.manifestHash !== payload.manifestHash
+      ) {
+        return `JSON wrapper manifestHash does not match signed JWS payload manifestHash`;
+      }
+      if (
+        typeof wrapper.resultsDigest === 'string' &&
+        typeof payload.resultsDigest === 'string' &&
+        wrapper.resultsDigest !== payload.resultsDigest
+      ) {
+        return `JSON wrapper resultsDigest does not match signed JWS payload resultsDigest`;
+      }
+      if (
+        typeof wrapper.commit === 'string' &&
+        typeof payload.commit === 'string' &&
+        wrapper.commit !== payload.commit
+      ) {
+        return `JSON wrapper commit does not match signed JWS payload commit`;
+      }
+      // Cross-check JSON wrapper control statuses against signed JWS controls
+      if (
+        wrapper.controls &&
+        typeof wrapper.controls === 'object' &&
+        !Array.isArray(wrapper.controls) &&
+        payload.controls &&
+        typeof payload.controls === 'object' &&
+        !Array.isArray(payload.controls)
+      ) {
+        for (const [cid, wCtrl] of Object.entries<any>(wrapper.controls)) {
+          const pCtrl = (payload.controls as Record<string, any>)[cid];
+          if (!pCtrl) {
+            return `JSON wrapper contains unsigned control '${cid}' absent from JWS payload`;
+          }
+          if (wCtrl?.status && pCtrl?.status && String(wCtrl.status) !== String(pCtrl.status)) {
+            return `JSON wrapper control '${cid}' status (${wCtrl.status}) does not match signed JWS (${pCtrl.status})`;
+          }
+        }
+      }
+      // Cross-check OSCAL 1.1.2 assessment-results metadata props & findings against signed JWS payload
+      const oscal = wrapper['assessment-results'];
+      if (oscal && typeof oscal === 'object') {
+        const props = Array.isArray(oscal?.metadata?.props) ? oscal.metadata.props : [];
+        const propMap = new Map<string, string>();
+        for (const p of props) {
+          if (p && typeof p.name === 'string' && p.value !== undefined) {
+            propMap.set(p.name, String(p.value));
+          }
+        }
+        if (propMap.has('toolveto-score') && Number(propMap.get('toolveto-score')) !== Number(payload.score)) {
+          return `OSCAL metadata toolveto-score (${propMap.get('toolveto-score')}) does not match signed JWS (${payload.score})`;
+        }
+        if (
+          propMap.has('toolveto-tier') &&
+          typeof payload.tier === 'string' &&
+          propMap.get('toolveto-tier')!.trim().toUpperCase() !== payload.tier.trim().toUpperCase()
+        ) {
+          return `OSCAL metadata toolveto-tier (${propMap.get('toolveto-tier')}) does not match signed JWS (${payload.tier})`;
+        }
+        if (
+          propMap.has('manifest-sha256') &&
+          typeof payload.manifestHash === 'string' &&
+          propMap.get('manifest-sha256') !== payload.manifestHash
+        ) {
+          return `OSCAL metadata manifest-sha256 does not match signed JWS manifestHash`;
+        }
+        if (
+          propMap.has('results-digest') &&
+          typeof payload.resultsDigest === 'string' &&
+          propMap.get('results-digest') !== payload.resultsDigest
+        ) {
+          return `OSCAL metadata results-digest does not match signed JWS resultsDigest`;
+        }
+        if (payload.controls && typeof payload.controls === 'object' && !Array.isArray(payload.controls)) {
+          const expectedStates = new Map<string, string>();
+          for (const [cid, pCtrl] of Object.entries<any>(payload.controls)) {
+            const expectedState =
+              pCtrl?.status === 'COMPLIANT'
+                ? 'satisfied'
+                : pCtrl?.status === 'NOT_APPLICABLE'
+                  ? 'not-applicable'
+                  : 'not-satisfied';
+            expectedStates.set(cid.toLowerCase(), expectedState);
+            const stripped = cid.replace(/^SOC2-/i, '').toLowerCase();
+            expectedStates.set(stripped, expectedState);
+          }
+          const resultsArr = Array.isArray(oscal.results) ? oscal.results : [];
+          for (const resItem of resultsArr) {
+            for (const finding of Array.isArray(resItem?.findings) ? resItem.findings : []) {
+              const tid = String(finding?.target?.['target-id'] || '').toLowerCase();
+              const titlePrefix = String(finding?.title || '').split(/\s+[—-]\s+/)[0]?.trim().toLowerCase();
+              const actualState = String(finding?.target?.status?.state || '').toLowerCase();
+              const expected = expectedStates.get(titlePrefix) || expectedStates.get(tid);
+              if (expected && actualState && actualState !== expected) {
+                return `OSCAL finding '${finding?.title || tid}' state (${actualState}) does not match signed JWS (${expected})`;
+              }
+            }
+          }
+        }
+      }
     } catch {
       // Fall through to text checks
     }
@@ -367,6 +483,10 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
       const signingInput = Buffer.from(`${headerB64}.${payloadB64}`);
       const sigBytes = Buffer.from(signature, 'base64url');
       const verifyWithKey = (key: crypto.KeyObject): boolean => {
+        // Enforce NIST P-256 EC key only — prevents RS256-as-ES256 algorithm confusion & P-384/P-521 acceptance
+        if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+          return false;
+        }
         try {
           if (crypto.verify('sha256', signingInput, { key, dsaEncoding: 'ieee-p1363' }, sigBytes)) {
             return true;
@@ -382,7 +502,7 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
       };
 
       const candidateKeys: crypto.KeyObject[] = [];
-      const localKey = resolveEs256PublicKey(options.publicKey, header.kid);
+      const localKey = resolveAsymmetricPublicKey(options.publicKey, header.kid, 'EC');
       if (localKey) candidateKeys.push(localKey);
 
       // If no explicit --public-key was forced, also allow Cloud JWKS discovery when local key is absent or for a different kid
@@ -402,10 +522,10 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
     } else if (header.alg === 'EdDSA') {
       const signingInput = Buffer.from(`${headerB64}.${payloadB64}`);
       const sigBytes = Buffer.from(signature, 'base64url');
-      const keyObj = resolveEs256PublicKey(options.publicKey, header.kid);
+      const keyObj = resolveAsymmetricPublicKey(options.publicKey, header.kid, 'OKP');
       if (!keyObj || keyObj.asymmetricKeyType !== 'ed25519') {
         console.error(
-          '\n❌ Error: EdDSA (Ed25519) token requires a matching Ed25519 --public-key (PEM or JWK) or TOOLVETO_PUBLIC_KEY.'
+          '\n❌ Error: EdDSA (Ed25519) token requires a matching Ed25519 --public-key (PEM or JWK/JWKS) or TOOLVETO_PUBLIC_KEY.'
         );
         process.exitCode = 1;
         return;
@@ -417,6 +537,10 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
       }
     } else if (header.alg === 'ML-DSA-65') {
       const candidatePubKeys: Uint8Array[] = [];
+      const pushIfValidMlDsaPub = (b64: string) => {
+        const bytes = new Uint8Array(Buffer.from(b64, 'base64url'));
+        if (bytes.length === 1952) candidatePubKeys.push(bytes);
+      };
       const rawKeySource = options.publicKey || process.env.TOOLVETO_MLDSA65_PUBLIC_KEY || process.env.TOOLVETO_PUBLIC_KEY;
       if (rawKeySource) {
         try {
@@ -436,15 +560,18 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
               for (const k of parsed.keys) {
                 if (k && k.alg === 'ML-DSA-65' && (!header.kid || !k.kid || k.kid === header.kid)) {
                   const p = extractPub(k);
-                  if (p) candidatePubKeys.push(new Uint8Array(Buffer.from(p, 'base64url')));
+                  if (p) pushIfValidMlDsaPub(p);
                 }
               }
             } else {
-              const p = extractPub(parsed.jwk || parsed);
-              if (p) candidatePubKeys.push(new Uint8Array(Buffer.from(p, 'base64url')));
+              const keyObj = parsed.jwk || parsed;
+              if (!header.kid || !keyObj?.kid || keyObj.kid === header.kid) {
+                const p = extractPub(keyObj);
+                if (p) pushIfValidMlDsaPub(p);
+              }
             }
           } else {
-            candidatePubKeys.push(new Uint8Array(Buffer.from(content, 'base64url')));
+            pushIfValidMlDsaPub(content);
           }
         } catch {
           // ignore malformed local key
@@ -455,10 +582,12 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
         if (fs.existsSync(localMlDsaKeyPath)) {
           try {
             const parsedLocal = JSON.parse(fs.readFileSync(localMlDsaKeyPath, 'utf8'));
-            const localPub = parsedLocal?.jwk?.pub || parsedLocal?.publicKeyB64Url;
-            if (typeof localPub === 'string') {
-              const b = new Uint8Array(Buffer.from(localPub, 'base64url'));
-              if (b.length === 1952) candidatePubKeys.push(b);
+            const localKid = parsedLocal?.jwk?.kid || parsedLocal?.kid;
+            if (!header.kid || !localKid || localKid === header.kid) {
+              const localPub = parsedLocal?.jwk?.pub || parsedLocal?.publicKeyB64Url;
+              if (typeof localPub === 'string') {
+                pushIfValidMlDsaPub(localPub);
+              }
             }
           } catch {
             // ignore malformed local key file
@@ -491,7 +620,7 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
                 const jwks = (await res.json()) as { keys?: Array<Record<string, any>> };
                 for (const k of jwks.keys || []) {
                   if (k && k.alg === 'ML-DSA-65' && typeof k.pub === 'string' && (!header.kid || !k.kid || k.kid === header.kid)) {
-                    candidatePubKeys.push(new Uint8Array(Buffer.from(k.pub, 'base64url')));
+                    pushIfValidMlDsaPub(k.pub);
                   }
                 }
                 if (candidatePubKeys.length > 0) break;
@@ -530,7 +659,7 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
       const expBuf = Buffer.from(expectedSig);
       isValidSignature = sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
     } else {
-      console.error(`\n❌ Error: Unsupported JWS algorithm '${header.alg}'. Only 'ES256', 'ML-DSA-65', and 'HS256' are supported.`);
+      console.error(`\n❌ Error: Unsupported JWS algorithm '${header.alg}'. Only 'ES256', 'EdDSA', 'ML-DSA-65', and 'HS256' are supported.`);
       process.exitCode = 1;
       return;
     }
@@ -589,11 +718,28 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
     console.log(`Expires At:             ${expSec ? new Date(expSec * 1000).toISOString() : 'Missing'}`);
 
     if (payload.controls && typeof payload.controls === 'object') {
-      console.log(`\n--- AIUC-1 & OWASP CONTROL EVIDENCE ---`);
-      for (const [controlId, ctrl] of Object.entries(payload.controls as Record<string, any>)) {
+      console.log(`\n--- SOC 2, AIUC-1 & OWASP CONTROL EVIDENCE ---`);
+      const normalizedRows: Array<{ id: string; status: string; label: string }> = Array.isArray(payload.controls)
+        ? payload.controls.map((c: any, idx: number) => ({
+            id: String(c?.id || `CTRL-${idx}`),
+            status: String(c?.status || 'UNKNOWN'),
+            label: String(c?.title || c?.detail || ''),
+          }))
+        : Object.entries(payload.controls as Record<string, any>).map(([controlId, ctrl]) => ({
+            id: controlId,
+            status: String(ctrl?.status || 'UNKNOWN'),
+            label: String(ctrl?.title || ctrl?.detail || ''),
+          }));
+      for (const row of normalizedRows) {
         const symbol =
-          ctrl.status === 'COMPLIANT' ? '✅' : ctrl.status === 'NOT_APPLICABLE' ? '➖' : '❌';
-        console.log(`  ${symbol} [${controlId}] ${ctrl.title || ''}`);
+          row.status === 'COMPLIANT'
+            ? '✅'
+            : row.status === 'NOT_APPLICABLE'
+              ? '➖'
+              : row.status === 'AT_RISK' || row.status === 'PARTIAL'
+                ? '⚠️'
+                : '❌';
+        console.log(`  ${symbol} [${row.id}] ${row.label}`);
       }
     }
 
