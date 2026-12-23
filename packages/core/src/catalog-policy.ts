@@ -287,6 +287,9 @@ function verifyEs256CatalogJws(
   try {
     const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as Record<string, unknown>;
     if (!header || header.alg !== 'ES256') return { valid: false };
+    if (pubKey.asymmetricKeyType !== 'ec' || pubKey.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+      return { valid: false };
+    }
     const signingInput = Buffer.from(`${parts[0]}.${parts[1]}`, 'utf8');
     const sigBytes = Buffer.from(parts[2], 'base64url');
     const ok = crypto.verify('sha256', signingInput, { key: pubKey, dsaEncoding: 'ieee-p1363' }, sigBytes);
@@ -717,9 +720,12 @@ export class OrgCatalogPolicyClient {
       const nextEs256 = new Map<string, crypto.KeyObject>();
       const nextMlDsa = new Map<string, Uint8Array>();
       for (const k of jwks.keys) {
-        if (k?.kty === 'EC' && k?.alg === 'ES256') {
+        if (k?.kty === 'EC' && k?.alg === 'ES256' && k?.crv === 'P-256') {
           try {
             const keyObj = crypto.createPublicKey({ key: k as any, format: 'jwk' });
+            if (keyObj.asymmetricKeyType !== 'ec' || keyObj.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+              continue;
+            }
             const kid = typeof k.kid === 'string' && k.kid.trim() ? k.kid.trim() : `ec-${nextEs256.size}`;
             nextEs256.set(kid, keyObj);
             if (!this.cachedEs256Key) this.cachedEs256Key = keyObj;

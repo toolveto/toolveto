@@ -437,4 +437,127 @@ describe('CLI SOC 2 AI Evidence Suite & RSI Round 1 Security Regression Tests', 
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('RSI Round 3 regressions: plain-text cert tampering/deletion, JSON key deletion, OSCAL reason tamper, verify HS256 downgrade block, inline docker --env=/-e= scrubbing & export-policy unknown format', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-r3-reg-'));
+    const prevExitCode = process.exitCode;
+    const prevSecretEnv = process.env.TOOLVETO_SIGNING_SECRET;
+    try {
+      const edPair = crypto.generateKeyPairSync('ed25519');
+      const edPrivPath = path.join(tmpDir, 'ed.pem');
+      const edPubPath = path.join(tmpDir, 'ed.jwk.json');
+      const txtCertPath = path.join(tmpDir, 'cert.txt');
+      const jsonCertPath = path.join(tmpDir, 'cert.json');
+      const oscalCertPath = path.join(tmpDir, 'cert.oscal.json');
+      fs.writeFileSync(edPrivPath, edPair.privateKey.export({ type: 'pkcs8', format: 'pem' }), 'utf8');
+
+      // 1. Real plain-text .txt certificate: untampered passes, status flip fails, control deletion fails
+      process.exitCode = 0;
+      await evidenceCommand({ demo: true, format: 'soc2', privateKey: edPrivPath, emitPublicKey: edPubPath, output: txtCertPath });
+      assert.equal(process.exitCode, 0);
+      const origTxt = fs.readFileSync(txtCertPath, 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: txtCertPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 0, 'Untampered plain-text certificate must verify cleanly');
+
+      const flippedTxt = origTxt.replace(/\[ ❌ NON-COMPLIANT \]|\[ ✅ COMPLIANT \]/, (m) =>
+        m.includes('NON-COMPLIANT') ? '[ ✅ COMPLIANT ]' : '[ ❌ NON-COMPLIANT ]'
+      );
+      assert.notEqual(flippedTxt, origTxt, 'Certificate text must contain at least one control status line');
+      const flippedTxtPath = path.join(tmpDir, 'cert-flipped.txt');
+      fs.writeFileSync(flippedTxtPath, flippedTxt, 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: flippedTxtPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'Tampered plain-text certificate control status must be rejected');
+
+      const deletedLineTxt = origTxt.replace(/^.*\[ (?:✅|❌|⚠️|➖) [^\]]+\] SOC2-CC6\.1.*$/m, '');
+      const deletedLinePath = path.join(tmpDir, 'cert-deleted-ctrl.txt');
+      fs.writeFileSync(deletedLinePath, deletedLineTxt, 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: deletedLinePath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'Deleting a signed control from plain-text certificate must be rejected');
+
+      // 2. JSON wrapper deleted control key MUST be rejected
+      process.exitCode = 0;
+      await evidenceCommand({ demo: true, format: 'soc2', privateKey: edPrivPath, output: jsonCertPath });
+      assert.equal(process.exitCode, 0);
+      const jsonDoc = JSON.parse(fs.readFileSync(jsonCertPath, 'utf8'));
+      const keyToDelete = Object.keys(jsonDoc.controls)[0];
+      delete jsonDoc.controls[keyToDelete];
+      const deletedJsonPath = path.join(tmpDir, 'cert-deleted-key.json');
+      fs.writeFileSync(deletedJsonPath, JSON.stringify(jsonDoc, null, 2), 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: deletedJsonPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'Deleting a signed control key from JSON wrapper.controls must be rejected');
+
+      // 3. OSCAL reason: 'not-applicable' forgery on non-N/A control MUST be rejected
+      process.exitCode = 0;
+      await evidenceCommand({ demo: true, format: 'oscal', privateKey: edPrivPath, output: oscalCertPath });
+      assert.equal(process.exitCode, 0);
+      const oscalDoc = JSON.parse(fs.readFileSync(oscalCertPath, 'utf8'));
+      const nonNaFinding = oscalDoc['assessment-results'].results[0].findings.find(
+        (f: any) => f.target?.status?.reason !== 'not-applicable'
+      );
+      assert.ok(nonNaFinding, 'Expected at least one non-N/A OSCAL finding');
+      nonNaFinding.target.status.reason = 'not-applicable';
+      const forgedReasonPath = path.join(tmpDir, 'oscal-forged-reason.json');
+      fs.writeFileSync(forgedReasonPath, JSON.stringify(oscalDoc, null, 2), 'utf8');
+      process.exitCode = 0;
+      await verifyCommand(undefined, { file: forgedReasonPath, publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'Adding reason=not-applicable to non-N/A OSCAL finding must be rejected');
+
+      // 4. verifyCommand --public-key rejects HS256 downgrade even when TOOLVETO_SIGNING_SECRET is set in env
+      const hsSecret = 's'.repeat(40);
+      process.env.TOOLVETO_SIGNING_SECRET = hsSecret;
+      const h = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'TV-EVIDENCE-JWS' })).toString('base64url');
+      const p = Buffer.from(JSON.stringify({ sub: 'hs', score: 100, exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url');
+      const s = crypto.createHmac('sha256', hsSecret).update(`${h}.${p}`).digest('base64url');
+      process.exitCode = 0;
+      await verifyCommand(`${h}.${p}.${s}`, { publicKey: edPubPath });
+      assert.equal(process.exitCode, 1, 'verifyCommand --public-key must block HS256 cross-algorithm downgrade');
+
+      // 5. discover inline Docker --env=KEY=SECRET, -e=KEY=SECRET, -eKEY=SECRET scrubbing & --package= pinning
+      const inlineDockerCfg = path.join(tmpDir, 'inline-docker-mcp.json');
+      fs.writeFileSync(
+        inlineDockerCfg,
+        JSON.stringify({
+          mcpServers: {
+            inlinePg: {
+              command: 'docker',
+              args: ['run', '--env=POSTGRES_PASSWORD=InlineSecret99', '-e=API_SECRET=DashEqSecret88', '-eAUTH_TOKEN=ShortFlagTok77', 'mcp/pg@sha256:1'],
+            },
+            inlineSafe: {
+              command: 'docker',
+              args: ['run', '--env=NODE_ENV=production', '-e=POSTGRES_PASSWORD=${PG_PASS}', 'mcp/pg@sha256:1'],
+            },
+            eqPinnedNpx: {
+              command: 'npx',
+              args: ['--package=@scope/pkg@1.2.3', 'pkg-bin'],
+            },
+          },
+        }),
+        'utf8'
+      );
+      const disc = await discoverCommand({ configPaths: [{ ideClient: 'cursor', filePath: inlineDockerCfg }], format: 'json' });
+      const inlinePg = disc.servers.find((srv) => srv.serverName === 'inlinePg');
+      const inlineSafe = disc.servers.find((srv) => srv.serverName === 'inlineSafe');
+      const eqPinned = disc.servers.find((srv) => srv.serverName === 'eqPinnedNpx');
+      assert.equal(inlinePg?.commandSignature.includes('InlineSecret99'), false);
+      assert.equal(inlinePg?.commandSignature.includes('DashEqSecret88'), false);
+      assert.equal(inlinePg?.commandSignature.includes('ShortFlagTok77'), false);
+      assert.equal(inlinePg?.hasPlaintextSecret, true);
+      assert.equal(inlineSafe?.hasPlaintextSecret, false);
+      assert.equal(eqPinned?.hasFloatingLatest, false, 'npx --package=@scope/pkg@1.2.3 must be recognized as pinned');
+
+      // 6. exportPolicyCommand rejects unknown --format with exitCode = 1
+      process.exitCode = 0;
+      await exportPolicyCommand(undefined, { demo: true, format: 'bogus-format' as any });
+      assert.equal(process.exitCode, 1, 'exportPolicyCommand must fail closed on unknown --format');
+    } finally {
+      process.exitCode = prevExitCode;
+      if (prevSecretEnv !== undefined) process.env.TOOLVETO_SIGNING_SECRET = prevSecretEnv;
+      else delete process.env.TOOLVETO_SIGNING_SECRET;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
