@@ -997,7 +997,27 @@ export async function exportPolicyCommand(
   options: ExportPolicyOptions = {}
 ): Promise<void> {
   const target = targetPath || '.';
-  const format = (options.format || 'cedar').toLowerCase();
+  const format = (options.format || 'cedar').toLowerCase().trim();
+  const SUPPORTED_EXPORT_FORMATS = new Set([
+    'cedar',
+    'opa',
+    'rego',
+    'weaveproof',
+    'weaveproof-genome',
+    'genome',
+    'nvidia-openshell',
+    'openshell',
+    'nemo-guardrails',
+    'nemo',
+    'colang',
+  ]);
+  if (!SUPPORTED_EXPORT_FORMATS.has(format)) {
+    console.error(
+      `\n❌ Unsupported --format '${options.format}'. Supported formats: cedar, opa, weaveproof, weaveproof-genome, nvidia-openshell, nemo-guardrails, colang.\n`
+    );
+    process.exitCode = 1;
+    return;
+  }
   const isWeaveProofFormat = format === 'weaveproof' || format === 'weaveproof-genome' || format === 'genome';
   const isOpenShellFormat = format === 'nvidia-openshell' || format === 'openshell';
   const isNemoFormat = format === 'nemo-guardrails' || format === 'nemo' || format === 'colang';

@@ -42,7 +42,7 @@ jobs:
 
       - name: Run Deterministic ToolVeto Battery
         run: |
-          echo "Executing ToolVeto 47-Check Battery on Fixture Server..."
+          echo "Executing ToolVeto 50-Check Battery on Fixture Server..."
           node packages/cli/dist/bin/toolveto.js check fixtures/good-server/index.js --allow-exec --threshold 80 --no-telemetry --skip-update-check
 
       - name: Emit & Validate SARIF 2.1.0 Report

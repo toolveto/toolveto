@@ -334,13 +334,28 @@ function verifyCertificateWrapperClaims(rawFileContent: string, payload: Record<
         for (const fieldName of ['controls', 'soc2Controls'] as const) {
           const wMap = wrapper[fieldName];
           if (wMap && typeof wMap === 'object' && !Array.isArray(wMap)) {
+            const seenKeys = new Set<string>();
             for (const [cid, wCtrl] of Object.entries<any>(wMap)) {
               const pCtrl = signedControls[cid];
               if (!pCtrl) {
                 return `JSON wrapper.${fieldName} contains unsigned control '${cid}' absent from JWS payload`;
               }
-              if (wCtrl?.status && pCtrl?.status && String(wCtrl.status) !== String(pCtrl.status)) {
-                return `JSON wrapper.${fieldName}['${cid}'] status (${wCtrl.status}) does not match signed JWS (${pCtrl.status})`;
+              const wStatus = typeof wCtrl?.status === 'string' ? wCtrl.status.trim() : '';
+              if (!wStatus) {
+                return `JSON wrapper.${fieldName}['${cid}'] is missing required status field`;
+              }
+              if (pCtrl?.status && wStatus !== String(pCtrl.status)) {
+                return `JSON wrapper.${fieldName}['${cid}'] status (${wStatus}) does not match signed JWS (${pCtrl.status})`;
+              }
+              seenKeys.add(cid);
+            }
+            const requiredKeys =
+              fieldName === 'soc2Controls'
+                ? Object.keys(signedControls).filter((k) => k.startsWith('SOC2-'))
+                : Object.keys(signedControls);
+            for (const reqCid of requiredKeys) {
+              if (!seenKeys.has(reqCid)) {
+                return `JSON wrapper.${fieldName} is missing signed JWS control '${reqCid}'`;
               }
             }
           }
@@ -407,6 +422,14 @@ function verifyCertificateWrapperClaims(rawFileContent: string, payload: Record<
               if (actualState !== expected) {
                 return `OSCAL finding '${finding?.title || tid}' state (${actualState}) does not match signed JWS (${expected})`;
               }
+              const actualReason = String(finding?.target?.status?.reason || '').toLowerCase();
+              const expectedRaw = expectedRawStatus.get(matchedKey) || '';
+              if (expectedRaw === 'NOT_APPLICABLE' && actualReason !== 'not-applicable') {
+                return `OSCAL finding '${finding?.title || tid}' missing reason 'not-applicable' for signed NOT_APPLICABLE control`;
+              }
+              if (expectedRaw !== 'NOT_APPLICABLE' && actualReason === 'not-applicable') {
+                return `OSCAL finding '${finding?.title || tid}' falsely claims reason 'not-applicable' (signed status: ${expectedRaw})`;
+              }
               matchedControlKeys.add(matchedKey);
             }
             for (const obs of Array.isArray(resItem?.observations) ? resItem.observations : []) {
@@ -465,16 +488,30 @@ function verifyCertificateWrapperClaims(rawFileContent: string, payload: Record<
   // Cross-check plain-text certificate control status lines against signed JWS payload
   if (payload.controls && typeof payload.controls === 'object' && !Array.isArray(payload.controls)) {
     const signedControls = payload.controls as Record<string, any>;
-    const textControlLineRe = /\[\s*(?:✅|❌|⚠️|ℹ️)?\s*(COMPLIANT|NON_COMPLIANT|AT_RISK|PARTIAL|NOT_APPLICABLE|NOT_EVALUATED)\s*\]\s+([A-Za-z0-9_.-]+):/g;
+    // Matches evidence.ts format: `[ ✅ COMPLIANT ] SOC2-CC6.1`, `[ ❌ NON-COMPLIANT ] SOC2-C1.1`, `[ ⚠️ AT RISK ]`, `[ ➖ NOT APPLICABLE ]`
+    const textControlLineRe =
+      /\[\s*(?:✅|❌|⚠️|➖|ℹ️)?\s*(COMPLIANT|NON[-_\s]COMPLIANT|AT[-_\s]RISK|PARTIAL|NOT[-_\s]APPLICABLE|NOT[-_\s]EVALUATED)\s*\]\s+([A-Za-z0-9_.-]+)(?:\s*:|\s|$)/gm;
+    const matchedTextIds = new Set<string>();
     let m: RegExpExecArray | null;
     while ((m = textControlLineRe.exec(rawFileContent)) !== null) {
-      const [, renderedStatus, cid] = m;
+      const normalizedStatus = m[1].trim().toUpperCase().replace(/[-\s]+/g, '_');
+      const cid = m[2];
       const pCtrl = signedControls[cid];
       if (!pCtrl) {
         return `Certificate text lists unsigned control '${cid}' absent from signed JWS payload`;
       }
-      if (pCtrl.status && String(pCtrl.status) !== renderedStatus) {
-        return `Certificate text control '${cid}' status (${renderedStatus}) does not match signed JWS (${pCtrl.status})`;
+      if (pCtrl.status && String(pCtrl.status) !== normalizedStatus) {
+        return `Certificate text control '${cid}' status (${normalizedStatus}) does not match signed JWS (${pCtrl.status})`;
+      }
+      matchedTextIds.add(cid);
+    }
+    const hasControlSection =
+      matchedTextIds.size > 0 || /COMPLIANCE\s+CONTROL\s+MATRIX|CONTROL\s+EVALUATIONS/i.test(rawFileContent);
+    if (hasControlSection) {
+      for (const cid of Object.keys(signedControls)) {
+        if (!matchedTextIds.has(cid)) {
+          return `Certificate text is missing signed JWS control '${cid}'`;
+        }
       }
     }
   }
@@ -683,6 +720,13 @@ export async function verifyCommand(tokenArg?: string, options: VerifyCommandOpt
         (pk) => verifyMlDsa65DetachedJws(rawToken, pk, { allowNoExp: true, ignoreExpiry: true }).valid
       );
     } else if (header.alg === 'HS256') {
+      if (options.publicKey) {
+        console.error(
+          '\n❌ Error: Cross-algorithm downgrade blocked — token declares symmetric HS256 while asymmetric --public-key was explicitly provided.'
+        );
+        process.exitCode = 1;
+        return;
+      }
       const resolvedSecret = options.secret || process.env.TOOLVETO_SIGNING_SECRET;
       if (!resolvedSecret || resolvedSecret.length < 32) {
         console.error('\n❌ Error: TOOLVETO_SIGNING_SECRET environment variable or --secret option (>=32 chars) is required.');

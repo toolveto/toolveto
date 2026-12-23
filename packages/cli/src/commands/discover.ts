@@ -197,6 +197,7 @@ const URL_USERINFO_PATTERN = /\b([a-z][a-z0-9+.-]*:\/\/)([^/\s@]+:[^/\s@]+)@/gi;
 const URL_SENSITIVE_QUERY_PATTERN = /([?&](?:api[_-]?key|token|secret|password|passwd|auth|key|access_token|sig)=)[^&\s#]+/gi;
 const SECRET_FLAG_NEXT_ARG_RE = /^--?(?:api[-_]?key|token|secret|password|passwd|auth|bearer|header|H|k|key|dsn|database[-_]?url)$/i;
 const ENV_FLAG_NEXT_ARG_RE = /^(?:-e|--env)$/i;
+const INLINE_ENV_FLAG_RE = /^(--env=|-e=?)([A-Za-z_][A-Za-z0-9_]*)=(.+)$/i;
 const ENV_VAR_REF_RE = /^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/;
 const STANDALONE_SECRET_KV_RE = /^([A-Za-z_][A-Za-z0-9_]*(?:key|token|secret|password|passwd|auth|bearer|credential|dsn|private)[A-Za-z0-9_]*)=(.+)$/i;
 const LOCAL_USER_PATH_RE = /(?:\/(?:Users|home)\/[^/\s"']+(?:\/[^\s"']*)*|[A-Za-z]:\\Users\\[^\\\s"']+(?:\\[^\s"']*)*)/g;
@@ -283,6 +284,25 @@ export function sanitizeCommandSignatureZeroSecret(command: string, args: string
       redactNextMode = 'env';
       continue;
     }
+    const inlineEnv = s.match(INLINE_ENV_FLAG_RE);
+    if (inlineEnv) {
+      const [, prefix, envKey, envVal] = inlineEnv;
+      const isRef = ENV_VAR_REF_RE.test(envVal.trim());
+      const looksSensitive =
+        SECRET_KEY_PATTERN.test(envKey) ||
+        SECRET_VALUE_PATTERN.test(envVal) ||
+        URL_USERINFO_PATTERN.test(envVal) ||
+        URL_SENSITIVE_QUERY_PATTERN.test(envVal);
+      SECRET_VALUE_PATTERN.lastIndex = 0;
+      URL_USERINFO_PATTERN.lastIndex = 0;
+      URL_SENSITIVE_QUERY_PATTERN.lastIndex = 0;
+      if (!isRef && looksSensitive && envVal.trim().length > 0) {
+        safeArgs.push(`${prefix}${envKey}=[REDACTED]`);
+      } else {
+        safeArgs.push(scrubUrlsAndSecrets(s));
+      }
+      continue;
+    }
     if (SECRET_FLAG_NEXT_ARG_RE.test(s)) {
       safeArgs.push(s);
       redactNextMode = 'secret';
@@ -356,6 +376,21 @@ function detectPlaintextSecrets(envObj: unknown, args: string[], command = ''): 
     }
     if (ENV_FLAG_NEXT_ARG_RE.test(s)) {
       expectMode = 'env';
+      continue;
+    }
+    const inlineEnv = s.match(INLINE_ENV_FLAG_RE);
+    if (inlineEnv) {
+      const [, , envKey, rawVal] = inlineEnv;
+      const envVal = rawVal.trim();
+      if (envVal && !ENV_VAR_REF_RE.test(envVal)) {
+        if (SECRET_KEY_PATTERN.test(envKey) && envVal.length >= 6) return true;
+        if (SECRET_VALUE_PATTERN.test(envVal) || URL_USERINFO_PATTERN.test(envVal) || URL_SENSITIVE_QUERY_PATTERN.test(envVal)) {
+          SECRET_VALUE_PATTERN.lastIndex = 0;
+          URL_USERINFO_PATTERN.lastIndex = 0;
+          URL_SENSITIVE_QUERY_PATTERN.lastIndex = 0;
+          return true;
+        }
+      }
       continue;
     }
     if (SECRET_FLAG_NEXT_ARG_RE.test(s)) {
@@ -448,6 +483,12 @@ export function scanLocalMcpConfigs(options: DiscoverOptions = {}): DiscoverRepo
           if (!a || a === '-y' || a === '--yes' || a === '-q' || a === '--quiet' || a === '--no-install') continue;
           if ((a === '-p' || a === '--package' || a === '--from') && i + 1 < args.length) {
             const pkg = args[i + 1].trim();
+            hasUnpinnedRunnerPkg = /@latest\b/i.test(pkg) || !(pkg.startsWith('@') ? /@\d+\.\d+\.\d+/.test(pkg.slice(pkg.indexOf('/') + 1)) : /(@|==)\d+\.\d+/.test(pkg));
+            break;
+          }
+          const eqPkgMatch = a.match(/^--(?:package|from)=(.+)$/);
+          if (eqPkgMatch && eqPkgMatch[1].trim()) {
+            const pkg = eqPkgMatch[1].trim();
             hasUnpinnedRunnerPkg = /@latest\b/i.test(pkg) || !(pkg.startsWith('@') ? /@\d+\.\d+\.\d+/.test(pkg.slice(pkg.indexOf('/') + 1)) : /(@|==)\d+\.\d+/.test(pkg));
             break;
           }
