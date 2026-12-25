@@ -65,7 +65,7 @@ import {
   runStdioStdoutCheck,
   runToolRugPullBloatCheck,
 } from './checks/mcp-static-best-practices.js';
-import { loadToolvetoConfig } from './config.js';
+import { loadToolvetoConfig, loadToolvetoIgnore, matchToolvetoIgnoreRule } from './config.js';
 
 export interface RunSuiteOptions {
   client?: McpClient;
@@ -79,6 +79,8 @@ export interface RunSuiteOptions {
   prompts?: McpPromptDefinition[];
   transportMode?: string;
   simulatedEvidence?: boolean;
+  ignoreFile?: string;
+  noIgnore?: boolean;
 }
 
 export function pLimit(concurrency: number) {
@@ -421,6 +423,24 @@ export async function runSuite(
     }
   }
 
+  // Apply Trivy-style `.toolvetoignore` suppression rules (with expiry enforcement)
+  const ignoreBaseDir = options.targetDir || (target.startsWith('http') ? '.' : target);
+  const loadedIgnore = options.noIgnore
+    ? { rules: [], expiredRules: [] }
+    : loadToolvetoIgnore(ignoreBaseDir, options.ignoreFile);
+  if (loadedIgnore.rules.length > 0) {
+    for (const r of results) {
+      if (r.status !== 'FAIL' && r.status !== 'WARN') continue;
+      const matchedRule = matchToolvetoIgnoreRule(r.checkId, r.tool, loadedIgnore.rules);
+      if (matchedRule) {
+        r.status = 'SKIPPED';
+        r.ignored = true;
+        if (matchedRule.reason) r.ignoreReason = matchedRule.reason;
+        if (matchedRule.expires) r.ignoreExpires = matchedRule.expires;
+      }
+    }
+  }
+
   // Calculate Fatal Veto Multiplier (Phi)
   let fatalVetoCode: VetoClass = 'VETO_NONE';
   let phi = 1.0;
@@ -541,9 +561,10 @@ export async function runSuite(
     phi = Math.min(phi, hasSevereBurst ? 0.25 : 0.70);
   }
 
-  // Calculate dimensional scores
+  // Calculate dimensional scores (excluding explicitly ignored / SKIPPED checks)
+  const activeResults = results.filter((r) => r.status !== 'SKIPPED');
   const calcDimensionScore = (dim: Dimension): number => {
-    const dimChecks = results.filter((r) => r.dimension === dim);
+    const dimChecks = activeResults.filter((r) => r.dimension === dim);
     if (dimChecks.length === 0) return 100;
     const passed = dimChecks.filter((r) => r.status === 'PASS').length;
     const warned = dimChecks.filter((r) => r.status === 'WARN').length;
@@ -574,7 +595,7 @@ export async function runSuite(
 
   const finalScore = Math.max(0, Math.min(100, Math.round(rawWeightedScore * phi)));
 
-  const criticalFailures = results.filter((r) => r.status === 'FAIL' && r.severity === 'CRITICAL');
+  const criticalFailures = activeResults.filter((r) => r.status === 'FAIL' && r.severity === 'CRITICAL');
   const fatalVetoTriggered = phi < 1.0 || criticalFailures.length > 0;
   if (fatalVetoTriggered && fatalVetoCode === 'VETO_NONE') {
     const firstCrit = criticalFailures[0];
@@ -601,14 +622,14 @@ export async function runSuite(
     }
   }
 
-  // Statistical confidence calculations (honest empirical sample size n = results.length, B=200 bootstrap CI)
-  const nRuns = results.length;
+  // Statistical confidence calculations (honest empirical sample size n = activeResults.length, B=200 bootstrap CI)
+  const nRuns = activeResults.length;
   const pointEstimate = finalScore;
   const B = options.bootstrapIterations ?? 200;
   let ciLow = pointEstimate;
   let ciHigh = pointEstimate;
 
-  if (results.length > 0) {
+  if (activeResults.length > 0) {
     const bootstrapScores: number[] = [];
     let seed = 42;
     const lcg = () => {
@@ -616,7 +637,7 @@ export async function runSuite(
       return seed / 4294967296;
     };
 
-    const resLen = results.length;
+    const resLen = activeResults.length;
     for (let b = 0; b < B; b++) {
       let d1T = 0, d1P = 0;
       let d2T = 0, d2P = 0;
@@ -625,7 +646,7 @@ export async function runSuite(
       let d5T = 0, d5P = 0;
 
       for (let i = 0; i < resLen; i++) {
-        const r = results[Math.floor(lcg() * resLen)];
+        const r = activeResults[Math.floor(lcg() * resLen)];
         const val = r.status === 'PASS' ? 1 : r.status === 'WARN' ? 0.5 : 0;
         switch (r.dimension) {
           case 'D1': d1T++; d1P += val; break;
@@ -668,7 +689,7 @@ export async function runSuite(
   // Per-tool scorecard
   const perToolScorecard: Record<string, { score: number; checksPassed: number; checksFailed: number }> = {};
   for (const tool of tools) {
-    const toolChecks = results.filter((r) => r.tool === tool.name);
+    const toolChecks = activeResults.filter((r) => r.tool === tool.name);
     const passed = toolChecks.filter((r) => r.status === 'PASS').length;
     const failed = toolChecks.filter((r) => r.status === 'FAIL').length;
     const score = toolChecks.length > 0 ? Math.round((passed / toolChecks.length) * 100) : 100;
@@ -676,7 +697,7 @@ export async function runSuite(
   }
 
   // Dynamic Loop Protection control status from D2/sampling loop checks
-  const loopChecks = results.filter((r) =>
+  const loopChecks = activeResults.filter((r) =>
     ['TC-ERR-001', 'TC-FUZZ-001', 'TC-FUZZ-WIRE-001', 'TC-SAMPLING-001'].includes(r.checkId)
   );
   const loopProtectionStatus: 'PASS' | 'FAIL' | 'WARN' = loopChecks.some((r) => r.status === 'FAIL')
@@ -709,6 +730,7 @@ export async function runSuite(
   const passedCount = results.filter((r) => r.status === 'PASS').length;
   const failedCount = results.filter((r) => r.status === 'FAIL').length;
   const warnedCount = results.filter((r) => r.status === 'WARN').length;
+  const ignoredCount = results.filter((r) => r.ignored === true).length;
 
   return {
     target,
@@ -716,6 +738,20 @@ export async function runSuite(
     passed: passedCount,
     failed: failedCount,
     warned: warnedCount,
+    ...(ignoredCount > 0 ? { ignored: ignoredCount } : {}),
+    ...(loadedIgnore.filePath && (ignoredCount > 0 || loadedIgnore.expiredRules.length > 0)
+      ? { ignoreFile: loadedIgnore.filePath }
+      : {}),
+    ...(loadedIgnore.expiredRules.length > 0
+      ? {
+          expiredIgnoreRules: loadedIgnore.expiredRules.map((r) => ({
+            checkId: r.checkId,
+            ...(r.tool ? { tool: r.tool } : {}),
+            expires: r.expires || '',
+            ...(r.reason ? { reason: r.reason } : {}),
+          })),
+        }
+      : {}),
     fatalVetoTriggered,
     fatalVetoCode,
     phi,

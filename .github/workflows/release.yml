@@ -209,6 +209,27 @@ jobs:
           subject-digest: ${{ steps.gateway_image.outputs.digest }}
           push-to-registry: true
 
+      - name: Build and Push ghcr.io/toolveto/toolveto CLI Image
+        id: cli_image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: packages/cli/Dockerfile
+          push: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
+          provenance: mode=max
+          sbom: true
+          tags: |
+            ghcr.io/toolveto/toolveto:latest
+            ghcr.io/toolveto/toolveto:${{ steps.meta.outputs.version }}
+
+      - name: Attest SLSA Build Provenance for CLI Image
+        if: github.event_name == 'release'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ghcr.io/toolveto/toolveto
+          subject-digest: ${{ steps.cli_image.outputs.digest }}
+          push-to-registry: true
+
       - name: Upload Signed Tarballs, CycloneDX SBOM & SHA256SUMS to GitHub Release
         if: github.event_name == 'release'
         env:

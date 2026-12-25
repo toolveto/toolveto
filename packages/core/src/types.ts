@@ -51,6 +51,9 @@ export interface CheckResult {
   vetoClass?: VetoClass;
   errorCode?: number | string;
   isPanic?: boolean;
+  ignored?: boolean;
+  ignoreReason?: string;
+  ignoreExpires?: string;
 }
 
 export interface ToolParameterSchema {
@@ -200,6 +203,9 @@ export interface SuiteSummary {
   passed: number;
   failed: number;
   warned: number;
+  ignored?: number;
+  ignoreFile?: string;
+  expiredIgnoreRules?: Array<{ checkId: string; tool?: string; expires: string; reason?: string }>;
   fatalVetoTriggered: boolean;
   fatalVetoCode: VetoClass;
   phi: number; // 0.0, 0.25, 0.5, 1.0

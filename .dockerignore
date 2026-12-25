@@ -39,6 +39,7 @@ scripts/
 # Build outputs, artifacts, coverage, and logs
 artifacts/
 bin/
+!packages/cli/bin/
 dist/
 **/dist/
 build/

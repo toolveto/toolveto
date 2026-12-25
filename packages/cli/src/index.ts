@@ -1,5 +1,6 @@
 import { Command } from 'commander';
 import { checkCommand } from './commands/check.js';
+import { cbomCommand } from './commands/cbom.js';
 import { fixCommand } from './commands/fix.js';
 import { proxyCommand } from './commands/proxy.js';
 import { badgeCommand } from './commands/badge.js';
@@ -14,42 +15,90 @@ import { doctorCommand } from './commands/doctor.js';
 import { discoverCommand } from './commands/discover.js';
 import { initCommand } from './commands/init.js';
 
+const CORE_COMMAND_NAMES = new Set(['check', 'cbom', 'wrap', 'discover', 'fix', 'init']);
+
 export function createProgram(): Command {
   const program = new Command();
 
   program
     .name('toolveto')
-    .description('Deterministic Chaos Testing, CI Blocking Gates & Auto-Remediation for MCP Servers')
+    .description('Open-source MCP reliability gate, runtime shield & CycloneDX 1.6 Post-Quantum CBOM scanner')
     .enablePositionalOptions()
     .version('0.2.0');
 
-  program
-    .command('init')
-    .description('Initialize ToolVeto GitHub Actions / GitLab CI reliability gate workflow')
-    .argument('[target]', 'Target repository root directory', '.')
-    .option('--ci <provider>', 'CI provider: github-actions | gitlab', 'github-actions')
-    .option('-o, --output <path>', 'Custom output path for CI workflow file')
-    .option('-f, --force', 'Overwrite existing CI workflow file')
-    .option('--api-url <url>', 'ToolVeto Cloud API base URL')
-    .action(async (target, options) => {
-      await initCommand(target, options);
-    });
+  program.configureHelp({
+    formatHelp(cmd, helper) {
+      if (cmd !== program) {
+        return Object.getPrototypeOf(helper).formatHelp.call(helper, cmd, helper);
+      }
+      const termWidth = helper.padWidth(cmd, helper);
+      const itemIndentWidth = 2;
+      const itemSeparatorWidth = 2;
+      const formatItem = (term: string, description: string) => {
+        if (description) {
+          return `${' '.repeat(itemIndentWidth)}${term.padEnd(termWidth + itemSeparatorWidth)}${description}`;
+        }
+        return `${' '.repeat(itemIndentWidth)}${term}`;
+      };
+
+      const output: string[] = [
+        `Usage: ${helper.commandUsage(cmd)}`,
+        '',
+        helper.commandDescription(cmd),
+        '',
+        'Options:',
+        ...helper.visibleOptions(cmd).map((opt) => formatItem(helper.optionTerm(opt), helper.optionDescription(opt))),
+      ];
+
+      const visibleCmds = helper.visibleCommands(cmd);
+      const coreCmds = visibleCmds.filter((c) => CORE_COMMAND_NAMES.has(c.name()));
+      const advancedCmds = visibleCmds.filter((c) => !CORE_COMMAND_NAMES.has(c.name()));
+
+      if (coreCmds.length > 0) {
+        output.push('', 'Core Commands:');
+        for (const sub of coreCmds) {
+          output.push(formatItem(helper.subcommandTerm(sub), helper.subcommandDescription(sub)));
+        }
+      }
+
+      if (advancedCmds.length > 0) {
+        output.push('', 'Advanced & Compliance Commands:');
+        for (const sub of advancedCmds) {
+          output.push(formatItem(helper.subcommandTerm(sub), helper.subcommandDescription(sub)));
+        }
+      }
+
+      output.push(
+        '',
+        'Quickstart Examples:',
+        '  $ toolveto check                               # Scan current MCP repo (0 LLM keys, $0)',
+        '  $ toolveto cbom https://mcp.example.com        # Live TLS 1.3 ML-KEM-768 + OAuth JWKS CBOM',
+        '  $ toolveto cbom -o mcp-cbom.cdx.json           # Export CycloneDX 1.6 CBOM for local IDE fleet',
+        '  $ toolveto wrap --client cursor                # Protect local Cursor MCP servers with @toolveto/shield',
+        ''
+      );
+      return output.join('\n');
+    },
+  });
 
   program
     .command('check')
     .description('Run 46 deterministic MCP checks (+4 doctor = 50 Free checks across 22 invariant families; <90s, $0, zero LLM)')
-    .argument('<target>', 'Path to local MCP server directory, binary, or Streamable HTTP URL')
+    .argument('[target]', 'Path to local MCP server directory, binary, or Streamable HTTP URL', '.')
     .option('--with-llm', 'Enable Stage 4 LLM E_heal self-heal judge (requires API key)')
     .option('--allow-destructive', 'Authorize live stateful replay and concurrent burst mutations (D1)')
     .option('--allow-exec', 'Authorize spawning local server entrypoint scripts or binaries discovered inside target directory')
     .option('--ephemeral-mock', 'Zero-setup ephemeral mock evaluation on static manifests with SIMULATED runtime evidence')
     .option('--json', 'Output machine-readable JSON report')
-    .option('-f, --format <format>', 'Output format: terminal, json, github-pr, or sarif', 'terminal')
+    .option('-f, --format <format>', 'Output format: table, detailed, terminal, json, github-pr, or sarif', 'table')
     .option('--profile <profile>', 'Certification profile: default or nvidia-nim (GPU waste & KV-cache bomb gate)', 'default')
     .option('-t, --threshold <score>', 'Minimum certification score threshold (0-100)')
     .option('--fail-on-severity <severity>', 'Fail with exit code 1 if any failed check meets or exceeds severity (LOW, MEDIUM, HIGH, CRITICAL)')
     .option('--fail-on-veto', 'Exit non-zero when fatal safety vetoes are triggered (default behavior)')
     .option('--no-fail-on-veto', 'Do not exit non-zero solely due to fatal safety vetoes')
+    .option('--ignorefile <path>', 'Path to Trivy-style .toolvetoignore suppression file (defaults to .toolvetoignore)')
+    .option('--no-ignore', 'Ignore .toolvetoignore suppressions and evaluate all checks')
+    .option('-q, --quiet', 'Suppress terminal table output (exit code and --output files still apply)')
     .option('-o, --output <path>', 'Write formatted JSON/SARIF/PR report directly to file path (keeps stdout/stderr cleanly separated)')
     .option('--upload', 'Explicitly upload scorecard & drift telemetry to ToolVeto Cloud')
     .option('--no-upload', 'Disable ToolVeto Cloud scorecard & drift upload even if credentials or TOOLVETO_AUTO_UPLOAD are set')
@@ -61,7 +110,23 @@ export function createProgram(): Command {
     .option('--telemetry-dry-run', 'Print the exact anonymized telemetry JSON payload to stderr and make zero network calls (or set TOOLVETO_TELEMETRY_DRY_RUN=1)')
     .option('--contribute-genome', 'Opt in to share anonymized public-package behavioral risk signatures (protocol, fatal veto count) with the ToolVeto Public Risk Genome')
     .action(async (target, options) => {
-      await checkCommand(target, options);
+      await checkCommand(target || '.', options);
+    });
+
+  program
+    .command('cbom')
+    .description('Generate a CycloneDX 1.6 Post-Quantum CBOM for any remote MCP URL or local IDE/workspace fleet')
+    .argument('[target]', 'Remote MCP URL (https://...) or local workspace / MCP config file', '.')
+    .option('-f, --format <format>', 'Output format: table, cyclonedx, or json', 'table')
+    .option('--json', 'Emit raw CycloneDX 1.6 CBOM JSON to stdout')
+    .option('-o, --out <path>', 'Write CycloneDX 1.6 CBOM JSON to file')
+    .option('--offline', 'Skip live remote TLS/OAuth probes (static extraction only)')
+    .option('--allow-private', 'Allow live TLS probing of private/internal corporate MCP hosts')
+    .option('--fail-on-plaintext', 'Exit non-zero if any plaintext HTTP remote MCP endpoint is detected')
+    .option('--fail-on-hndl <level>', 'Exit non-zero if any endpoint meets or exceeds HNDL priority (MEDIUM, HIGH, CRITICAL)')
+    .option('-q, --quiet', 'Suppress terminal table output')
+    .action(async (target, options) => {
+      await cbomCommand(target, options);
     });
 
   program
@@ -77,34 +142,6 @@ export function createProgram(): Command {
     .option('--api-url <url>', 'ToolVeto Cloud API base URL')
     .action(async (target, options) => {
       await wrapCommand(target, options);
-    });
-
-  program
-    .command('fix')
-    .description('Auto-apply deterministic AST schema fixes + optional LLM handler code synthesis (--with-llm)')
-    .argument('[target]', 'Path to schema file or server directory')
-    .option('--apply', 'Directly modify local JSON schema or source code files on disk')
-    .option('--suggest', 'Print multi-language AST remediation suggestions (dry-run)')
-    .option('-o, --output <path>', 'Write unified git remediation patch to explicit file path')
-    .option('-c, --check <checkId>', 'Target a specific check ID for remediation (e.g., TC-IDEMP-001)')
-    .option('-l, --lang <lang>', 'Filter source files by language: typescript | python | fastmcp | go | auto', 'auto')
-    .option('--with-llm', 'Enable Tier-2 LLM code patch synthesis for imperative tool handler bodies (uses ANTHROPIC_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY)')
-    .option('--llm-provider <provider>', 'LLM provider for handler synthesis: anthropic | openai | gemini | auto', 'auto')
-    .option('--model <model>', 'Override LLM model identifier for handler code synthesis')
-    .action(async (target, options) => {
-      await fixCommand(target, options);
-    });
-
-  program
-    .command('doctor')
-    .description('Audit local IDE MCP configs (Cursor, Claude Desktop, Windsurf, VS Code) for floating @latest versions, plaintext secrets, and unwrapped servers')
-    .argument('[target]', 'Path to MCP client config file or workspace directory')
-    .option('--ide <ide>', 'Target IDE config: cursor | claude | windsurf | vscode | auto', 'auto')
-    .option('--fix', 'Pin floating @latest versions, migrate plaintext secrets to ~/.toolveto/secrets.env (0600), wrap servers with @toolveto/shield, and emit toolveto-ide.lock.json')
-    .option('--registry-url <url>', 'Custom npm registry URL for resolving @latest versions')
-    .option('--json', 'Output machine-readable JSON report')
-    .action(async (target, options) => {
-      await doctorCommand(target, options);
     });
 
   program
@@ -124,6 +161,46 @@ export function createProgram(): Command {
     .option('--api-url <url>', 'ToolVeto Cloud API base URL')
     .action(async (target, options) => {
       await discoverCommand({ ...options, target });
+    });
+
+  program
+    .command('fix')
+    .description('Auto-apply deterministic AST schema fixes + optional LLM handler code synthesis (--with-llm)')
+    .argument('[target]', 'Path to schema file or server directory')
+    .option('--apply', 'Directly modify local JSON schema or source code files on disk')
+    .option('--suggest', 'Print multi-language AST remediation suggestions (dry-run)')
+    .option('-o, --output <path>', 'Write unified git remediation patch to explicit file path')
+    .option('-c, --check <checkId>', 'Target a specific check ID for remediation (e.g., TC-IDEMP-001)')
+    .option('-l, --lang <lang>', 'Filter source files by language: typescript | python | fastmcp | go | auto', 'auto')
+    .option('--with-llm', 'Enable Tier-2 LLM code patch synthesis for imperative tool handler bodies (uses ANTHROPIC_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY)')
+    .option('--llm-provider <provider>', 'LLM provider for handler synthesis: anthropic | openai | gemini | auto', 'auto')
+    .option('--model <model>', 'Override LLM model identifier for handler code synthesis')
+    .action(async (target, options) => {
+      await fixCommand(target, options);
+    });
+
+  program
+    .command('init')
+    .description('Initialize ToolVeto GitHub Actions / GitLab CI reliability gate workflow')
+    .argument('[target]', 'Target repository root directory', '.')
+    .option('--ci <provider>', 'CI provider: github-actions | gitlab', 'github-actions')
+    .option('-o, --output <path>', 'Custom output path for CI workflow file')
+    .option('-f, --force', 'Overwrite existing CI workflow file')
+    .option('--api-url <url>', 'ToolVeto Cloud API base URL')
+    .action(async (target, options) => {
+      await initCommand(target, options);
+    });
+
+  program
+    .command('doctor')
+    .description('Audit local IDE MCP configs (Cursor, Claude Desktop, Windsurf, VS Code) for floating @latest versions, plaintext secrets, and unwrapped servers')
+    .argument('[target]', 'Path to MCP client config file or workspace directory')
+    .option('--ide <ide>', 'Target IDE config: cursor | claude | windsurf | vscode | auto', 'auto')
+    .option('--fix', 'Pin floating @latest versions, migrate plaintext secrets to ~/.toolveto/secrets.env (0600), wrap servers with @toolveto/shield, and emit toolveto-ide.lock.json')
+    .option('--registry-url <url>', 'Custom npm registry URL for resolving @latest versions')
+    .option('--json', 'Output machine-readable JSON report')
+    .action(async (target, options) => {
+      await doctorCommand(target, options);
     });
 
   program
@@ -147,6 +224,24 @@ export function createProgram(): Command {
     .option('--pass-env <keys>', 'Comma-separated allowlist of parent env var names to forward to stdio upstream')
     .action(async (commandArgs, options) => {
       await proxyCommand(options, Array.isArray(commandArgs) ? commandArgs : []);
+    });
+
+  program
+    .command('lock')
+    .description('Generate cryptographic toolveto.lock.json pinning SHA-256 hashes of tool schemas & descriptions')
+    .argument('[target]', 'Target MCP server directory, Streamable HTTP URL, or tool manifest', '.')
+    .option('-o, --output <path>', 'Output lockfile path')
+    .option('--verify', 'Verify current tool definitions against an existing lockfile')
+    .option('--allow-exec', 'Authorize spawning local server entrypoint scripts discovered inside target directory')
+    .option('--demo', 'Allow synthetic demo tool when target has zero tools')
+    .option('--weaveproof', 'Emit WeaveProof Enterprise Genome import instructions for L3-L7 runtime enforcement')
+    .option('--sync-cloud', 'Check or register schema baseline against ToolVeto Cloud (/api/v1/drift/check)')
+    .option('--approve-cloud', 'Promote current tool definitions as the certified ToolVeto Cloud baseline (/api/v1/drift/approve)')
+    .option('--repo <name>', 'Repository / service slug for Cloud baseline sync (e.g. acme/fintech-mcp)')
+    .option('--api-url <url>', 'ToolVeto Cloud API URL')
+    .option('--license-key <key>', 'ToolVeto Cloud license key or API token')
+    .action(async (target, options) => {
+      await lockCommand(target, options);
     });
 
   program
@@ -215,24 +310,6 @@ export function createProgram(): Command {
     });
 
   program
-    .command('lock')
-    .description('Generate cryptographic toolveto.lock.json pinning SHA-256 hashes of tool schemas & descriptions')
-    .argument('[target]', 'Target MCP server directory, Streamable HTTP URL, or tool manifest', '.')
-    .option('-o, --output <path>', 'Output lockfile path')
-    .option('--verify', 'Verify current tool definitions against an existing lockfile')
-    .option('--allow-exec', 'Authorize spawning local server entrypoint scripts discovered inside target directory')
-    .option('--demo', 'Allow synthetic demo tool when target has zero tools')
-    .option('--weaveproof', 'Emit WeaveProof Enterprise Genome import instructions for L3-L7 runtime enforcement')
-    .option('--sync-cloud', 'Check or register schema baseline against ToolVeto Cloud (/api/v1/drift/check)')
-    .option('--approve-cloud', 'Promote current tool definitions as the certified ToolVeto Cloud baseline (/api/v1/drift/approve)')
-    .option('--repo <name>', 'Repository / service slug for Cloud baseline sync (e.g. acme/fintech-mcp)')
-    .option('--api-url <url>', 'ToolVeto Cloud API URL')
-    .option('--license-key <key>', 'ToolVeto Cloud license key or API token')
-    .action(async (target, options) => {
-      await lockCommand(target, options);
-    });
-
-  program
     .command('export-policy')
     .description(
       'Generate AWS Cedar, OPA/Rego, NVIDIA OpenShell YAML, NVIDIA NeMo Guardrails (YAML+Colang), WeaveProof Cedar, or WeaveProof Genome SHA-256 hash-pin manifests from MCP tool definitions'
@@ -272,3 +349,4 @@ export function createProgram(): Command {
 export * from './telemetry.js';
 export * from './stdio-proxy.js';
 export * from './discovery.js';
+export * from './commands/cbom.js';

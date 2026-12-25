@@ -1,104 +1,122 @@
 <p align="center">
   <h1 align="center">🛡️ ToolVeto</h1>
   <p align="center">
-    <strong>Block double-charge, crash, and context bombs in CI with a 3-line PR fix.</strong><br>
-    <em>Shield stops them in production if you missed them.</em>
+    <strong>Test the server, not the model.</strong><br>
+    <em>Open-source reliability gate, sub-2ms runtime shield, and CycloneDX 1.6 Post-Quantum CBOM scanner for MCP servers.</em>
   </p>
   <p align="center">
-    <a href="https://toolveto.ai/index">Public MCP Trust Index</a> •
-    <a href="#the-problem">The Problem</a> •
     <a href="#quickstart">Quickstart</a> •
-    <a href="#runtime-protection-toolvetoshield">Shield Runtime</a> •
-    <a href="#open-core-architecture--licensing">Architecture & Licensing</a>
+    <a href="#post-quantum-cbom-toolveto-cbom">Post-Quantum CBOM</a> •
+    <a href="#runtime-shield-toolvetoshield">Runtime Shield</a> •
+    <a href="#ci--pre-commit">CI &amp; Pre-Commit</a> •
+    <a href="#open-core-architecture--licensing">Licensing</a>
   </p>
 </p>
 
 ---
 
-## The Problem
+## Why ToolVeto?
 
-The Model Context Protocol (MCP) standardizes how AI agents call tools. But agents are non-deterministic, hallucinatory clients that retry failed tools, loop endlessly, and exhaust context windows.
+Traditional API tests assume predictable human callers. Autonomous AI agents retry timed-out mutations, loop endlessly on opaque 500 errors, and blow up context windows with unpaginated responses — while teams connect dozens of remote MCP servers whose TLS and OAuth cryptography has never been inventoried.
 
-MCP servers built like traditional APIs inevitably:
-1. **Double-charge** customers when an agent retries a mutation tool after a transient network blip.
-2. **Loop 40+ times** when a tool returns ambiguous error strings instead of structured recovery contracts.
-3. **Dump 50,000 tokens** into prompt context from an unpaginated list response, blowing up latency and cost.
-4. **Crash silently (500)** when an agent passes an unexpected type (e.g. `start_date="tomorrow morning"`).
+ToolVeto gives you **3 zero-signup open-source commands**:
 
-**ToolVeto tests the server, not the model. And it auto-fixes what it finds.**
+1. **`toolveto check`** — Deterministic reliability & security gate in CI (**50 Free OSS checks across 22 invariant families**, `<90s`, `$0`, zero LLM API keys, native SARIF 2.1.0).
+2. **`toolveto wrap` / `@toolveto/shield`** — Sub-2ms runtime airbag for atomic idempotency deduplication, sliding-window loop breaking, and cursor pagination.
+3. **`toolveto cbom`** — Live TLS 1.3 (`X25519MLKEM768`) + OAuth JWKS probe and zero-secret IDE fleet sweep exporting a standard **CycloneDX 1.6 Post-Quantum CBOM**.
 
 ---
 
 ## Quickstart
 
-Run **50 deterministic Free OSS checks across 22 invariant families** (46 `toolveto check` rules + 4 `toolveto doctor` IDE hygiene checks; 57 total checks including 7 paid Cloud SAST rules `SAST-MCP-001..007`) in **<90 seconds for $0** (zero LLM API keys required):
+### 1. Scan Any MCP Repo (Zero Setup, `$0`, 0 LLM Keys)
 
 ```bash
-npx toolveto@latest check ./my-mcp-server
+# Scan the current MCP repository (defaults to `.`)
+npx toolveto@latest check
+
+# Or run via Docker with zero Node prerequisites
+docker run --rm -v "$(pwd):/work" ghcr.io/toolveto/toolveto check
+
+# Show full inline remediation code diffs
+npx toolveto@latest check . --format detailed
 ```
 
-### Sample CI Terminal Output
+Sample output:
 
 ```text
-✗ D1 FAIL — create_payment: idempotency not enforced
-  Burst of 10 identical requests → 10 charges created (expected 1)
+🛡️  ToolVeto Check: ./my-mcp-server
 
-  Fix (Zod/TypeScript):
-  + idempotencyKey: z.string().uuid().describe("Unique key to prevent duplicate charges on retry")
++-----------------------+---------------+----------+------------------------------------------------+------------------------------------+
+| TOOL                  | CHECK         | SEVERITY | ISSUE                                          | FIX                                |
++-----------------------+---------------+----------+------------------------------------------------+------------------------------------+
+| create_payment_intent | TC-IDEMP-001  | CRITICAL | Mutation lacks explicit idempotency_key param  | Add idempotency_key or Shield      |
+| list_invoices         | TC-SCHEMA-001 | HIGH     | Unbounded list tool without limit/cursor       | Add limit (max 100) + cursor       |
++-----------------------+---------------+----------+------------------------------------------------+------------------------------------+
 
-  Fix (Python/FastMCP):
-  + idempotency_key: str = Field(..., description="Unique key to prevent duplicate charges on retry")
+Dimensions: D1:50% · D2:100% · D3:75% · D4:100% · D5:100%
+Checks: 18 passed · 2 failed · 0 warnings · 0 LLM calls · $0.00 · 0.14s
+ToolVeto Score: 41/100 [Tier: Failed]
 
-  [📋 Copy] [🔧 Run: npx toolveto fix --apply]
-
-✗ D2 FAIL — update_record: date="tomorrow morning" → 500 Internal Error
-  Fix: return isError:true with "start_date must be YYYY-MM-DD. Received: 'tomorrow morning'"
-  [📋 Copy] [🔧 Run: npx toolveto fix --apply]
-
-✓ D2 PASS — list_invoices: returns structured error with param name
-✓ D3 PASS — list_invoices: 892 tokens, limit=20 default, has_more ✓
-
-Checks: 4 passed · 2 failed · 0 LLM calls · $0.00 · 47 seconds
+⛔ MERGE BLOCKED: FATAL VETO TRIGGERED [VETO_IDEMP]
 ```
 
-Auto-apply the suggested AST code patches directly to your source files, pin tool definition hashes against runtime rug-pulls, or export least-privilege AWS Cedar / OPA Rego policies:
+### 2. Suppress Intentional Exceptions (`.toolvetoignore`)
+
+Create a Trivy-style `.toolvetoignore` at your repo root (with optional `exp:YYYY-MM-DD` expiry dates):
+
+```text
+# .toolvetoignore
+TC-IDEMP-001:put_user_setting exp:2027-06-01 # Natural upsert by primary key
+TC-PAIR-001                                  # Read-only webhook helper
+*:health_check                               # Utility endpoint
+```
+
+---
+
+## Post-Quantum CBOM (`toolveto cbom`)
+
+Probe any live remote MCP URL without cloning a repository, or sweep local Cursor, Claude Desktop, VS Code, and Windsurf configs with zero secret egress:
 
 ```bash
-# Auto-remediate TypeScript/Zod, Python/FastMCP, Go, or JSON manifests
-npx toolveto@latest fix --apply
+# Probe a live remote HTTPS MCP endpoint for TLS 1.3 X25519MLKEM768 & OAuth JWKS
+npx toolveto@latest cbom https://mcp.example.com
 
-# Zero-secret Shadow MCP sweep across Cursor, Claude Desktop, VS Code, Windsurf & Claude Code
-npx toolveto@latest discover --json
+# Pipe standard CycloneDX 1.6 JSON directly into Dependency-Track / CBOMkit / jq
+npx toolveto@latest cbom https://mcp.example.com --format cyclonedx | jq .
 
-# Generate a cryptographic SHA-256 lockfile (toolveto.lock.json) to prevent rug-pulls
-npx toolveto@latest lock ./my-mcp-server
-
-# Run NVIDIA NIM GPU waste & KV-cache bomb certification profile
-npx toolveto@latest check ./my-mcp-server --profile nvidia-nim
-
-# Auto-apply deterministic FastMCP / NeMo Agent Toolkit (nvidia-nat-fastmcp) patches
-npx toolveto@latest fix ./my-fastmcp-server --lang fastmcp --apply
-
-# Export least-privilege policies (AWS Cedar, OPA Rego, NVIDIA OpenShell YAML, NVIDIA NeMo Guardrails YAML+Colang, or WeaveProof)
-npx toolveto@latest export-policy ./my-mcp-server --format nvidia-openshell -o openshell-policy.yaml
-npx toolveto@latest export-policy ./my-mcp-server --format nemo-guardrails -o ./nemo-guardrails
-npx toolveto@latest export-policy ./my-mcp-server --format weaveproof
-
-# Generate free GitHub & Hugging Face Space trust badges (including NVIDIA NIM certified variant)
-npx toolveto@latest badge --huggingface --space org/my-mcp-space --profile nvidia-nim
+# Sweep local IDE configs + workspace and write CycloneDX 1.6 CBOM to disk
+npx toolveto@latest cbom . -o mcp-cbom.cdx.json --fail-on-plaintext --fail-on-hndl CRITICAL
 ```
 
-### Hugging Face MCP Safety Index (2026)
+---
 
-Explore our reproducible, zero-execution benchmark across 30 live public Hugging Face `mcp-server` & FastMCP Spaces (**39,686 likes**, **109 extracted tools**, **77% blocked under `--profile nvidia-nim`**):
+## Runtime Shield (`@toolveto/shield`)
 
-- **Full Report:** [`benchmarks/huggingface-mcp/STATE_OF_OPEN_WEIGHT_AND_FASTMCP_SAFETY_2026.md`](./benchmarks/huggingface-mcp/STATE_OF_OPEN_WEIGHT_AND_FASTMCP_SAFETY_2026.md)
-- **Machine-Readable Dataset:** [`benchmarks/huggingface-mcp/index.json`](./benchmarks/huggingface-mcp/index.json)
-- **Reproduce Live Anytime:** `node scripts/scan-hf-mcp-index.mjs`
+Can't modify an upstream third-party MCP server? Wrap local IDE configs in one command, or add 5 lines to your Node MCP server for atomic deduplication, loop breaking, and virtualized pagination:
 
-### GitHub Actions CI Gate (`toolveto/toolveto@v1` — SARIF 2.1.0 + Sticky PR Bot)
+```bash
+# Zero-code wrapper for Cursor, Claude Desktop, VS Code, or Windsurf
+npx toolveto@latest wrap --client cursor
+```
 
-Block unsafe MCP tool regressions on every pull request in under 90 seconds, upload native alerts to **GitHub Security → Code Scanning**, and upsert a sticky PR summary with auto-fix diffs:
+```typescript
+import { shield } from '@toolveto/shield';
+
+export default shield(myMcpServer, {
+  idempotency: true,                           // SHA-256 payload deduplication
+  loopLimit: { count: 5, windowMs: 30_000 },   // Breaks runaway execution loops
+  tokenBudget: 4000,                           // Truncates & injects pagination cursors
+});
+```
+
+---
+
+## CI & Pre-Commit
+
+### Zero-Config GitHub Action (`toolveto/toolveto@v1`)
+
+Blocks critical MCP regressions on pull requests and uploads native alerts to **GitHub Security → Code Scanning** (SARIF 2.1.0) with **zero API keys or secrets required**:
 
 ```yaml
 name: ToolVeto MCP Gate
@@ -113,78 +131,60 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: toolveto/toolveto@v1
-        with:
-          target: './src/mcp-server.ts'
-          threshold: '80'
-          fail-on-severity: 'CRITICAL'
-          fail-on-veto: 'true'
-          upload-sarif: 'true'
-          comment-pr: 'true'
-          lockfile-verify: 'true'
-          license-key: ${{ secrets.TOOLVETO_LICENSE_KEY }}
+```
+
+### Pre-Commit Hook
+
+Add to `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/toolveto/toolveto
+    rev: v0.2.0
+    hooks:
+      - id: toolveto-check
+      - id: toolveto-cbom
 ```
 
 ---
 
-## Runtime Protection: `@toolveto/shield`
+## Advanced & Compliance Commands
 
-Can't modify upstream third-party MCP servers (Stripe, GitHub, Linear)? Wrap your server in 5 lines of code to enforce idempotency, loop limits, and token budgets at runtime:
+ToolVeto also includes optional enterprise workflows without cluttering the core CLI (`toolveto --help` separates Core vs. Advanced commands):
 
-```typescript
-import { shield } from '@toolveto/shield';
+```bash
+# Pin SHA-256 tool schema hashes against runtime rug-pulls
+npx toolveto@latest lock .
 
-export default shield(myMcpServer, {
-  idempotency: true,                           // SHA-256 payload deduplication
-  loopLimit: { count: 5, windowMs: 30_000 },    // Breaks runaway execution loops
-  tokenBudget: 4000,                           // Truncates and injects pagination cursors
-});
+# Export least-privilege policies (AWS Cedar, OPA Rego, NVIDIA OpenShell / NeMo Guardrails)
+npx toolveto@latest export-policy . --format cedar
+
+# Generate signed compliance evidence packets (SOC 2 AI, AIUC-1, OWASP, OSCAL 1.1.2)
+npx toolveto@latest evidence . --format oscal --private-key ./signing-key.pem -o evidence.oscal.json
+
+# Synthesize deterministic regression tests from production OTel/JSONL failure traces
+npx toolveto@latest ingest ./traces.jsonl
 ```
 
 ---
 
 ## Open-Core Architecture & Licensing
 
-ToolVeto operates on a **Two-Repository Topology** to guarantee frictionless open-source developer adoption (**50 Free OSS checks**: 46 `check` rules across 22 invariant families + 4 `doctor` IDE supply-chain checks) while strictly safeguarding the proprietary commercial moat (**+7 Paid-Exclusive Cloud SAST checks `SAST-MCP-001..007` = 57 total deterministic checks**, plus Sealed Corpus honeytraps, Org-Wide Fleet Governance `FLEET-GOV-001`, and gVisor runner fleet isolation):
-
-```text
-                                  TOOLVETO ECOSYSTEM
-                                  
-   ┌─────────────────────────────────────────┐     ┌─────────────────────────────────────────┐
-   │       PUBLIC REPO: `toolveto`         │     │     PRIVATE REPO: `toolveto-cloud`    │
-   │  (GitHub: toolveto/toolveto)        │     │  (GitHub: toolveto/toolveto-cloud)  │
-   │                                         │     │                                         │
-   │  🎯 Purpose: Dev adoption, CLI, Shield  │     │  🎯 Purpose: SaaS, Fleet, Secret Moat   │
-   │  📜 Licenses: MIT, BUSL-1.1  │     │  📜 License: Proprietary (All Rights)   │
-   ├─────────────────────────────────────────┤     ├─────────────────────────────────────────┤
-   │  packages/core        (MIT)             │     │  apps/web (Next.js SaaS Dashboard)      │
-   │  packages/cli         (MIT)             │     │  apps/api (Control Plane & Billing)     │
-   │  packages/shield      (BSL 1.1)         │     │  services/runner-fleet (gVisor/K8s)     │
-   │  packages/gateway     (BSL 1.1)         │     │  packages/sealed-corpus (Private 60%)   │
-   │  benchmarks/overhead  (MIT)             │     │  packages/failure-lakehouse (ClickHouse)│
-   └─────────────────────────────────────────┘     └─────────────────────────────────────────┘
-```
+ToolVeto runs **50 deterministic Free OSS checks across 22 invariant families** (46 `toolveto check` rules + 4 `toolveto doctor` IDE hygiene checks; **57 total checks** including 7 Cloud SAST rules `SAST-MCP-001..007` in ToolVeto Cloud):
 
 | Component | Path | SPDX License | Purpose |
 | :--- | :--- | :--- | :--- |
-| **`@toolveto/core`** | [`packages/core`](./packages/core) | **MIT** | Deterministic check engine, schema validators, local Docker sandbox adapter |
-| **`toolveto`** | [`packages/cli`](./packages/cli) | **MIT** | CLI entrypoint for `toolveto check`, `fix --apply`, and terminal reports |
-| **`@toolveto/shield`**| [`packages/shield`](./packages/shield) | **BUSL-1.1** | Runtime idempotency deduplication proxy, cursor virtualization, and sliding-window loop limiter (converts to Apache 2.0 after 4 years) |
-| **`toolveto-gateway`**| [`packages/gateway`](./packages/gateway) | **BUSL-1.1** | Standalone proxy gateway binary for multi-server enterprise deployments (converts to Apache 2.0 after 4 years) |
-| **`benchmarks/overhead`**| [`benchmarks/overhead`](./benchmarks/overhead) | **MIT** | Transparent k6 / autocannon latency benchmark test harness |
-| **`corpus/published`** | [`corpus/published`](./corpus/published) | **CC-BY-4.0** | 40% public fuzzing and idempotency test fixtures |
+| **`@toolveto/core`** | [`packages/core`](./packages/core) | **MIT** | Deterministic check engine, `.toolvetoignore`, TLS 1.3 PQC / CycloneDX 1.6 CBOM prober |
+| **`toolveto`** | [`packages/cli`](./packages/cli) | **MIT** | CLI (`check`, `cbom`, `wrap`, `discover`, `fix`, `lock`, `evidence`) & Docker image `ghcr.io/toolveto/toolveto` |
+| **`@toolveto/shield`** | [`packages/shield`](./packages/shield) | **BUSL-1.1** | Runtime idempotency dedup, cursor virtualization & loop limiter (free for internal production; converts to Apache-2.0 after 4 years) |
+| **`toolveto-gateway`** | [`packages/gateway`](./packages/gateway) | **BUSL-1.1** | Standalone reverse-proxy gateway for multi-server deployments (free for internal production; converts to Apache-2.0 after 4 years) |
+| **`benchmarks/overhead`** | [`benchmarks/overhead`](./benchmarks/overhead) | **MIT** | Reproducible latency benchmark harness |
+| **`corpus/published`** | [`corpus/published`](./corpus/published) | **CC-BY-4.0** | Published fuzzing and idempotency test fixtures |
 
----
-
-## Documentation
-
-- [Developer Documentation & Check Encyclopedia](https://toolveto.ai/docs)
-- [Security Architecture & Compliance Evidence](https://toolveto.ai/security)
-- [2026 State of MCP Safety Benchmark](https://toolveto.ai/state-of-mcp-2026)
-- [Licensing & BUSL-1.1 Boundary](./LICENSING.md)
-- [Security Disclosure Policy](./SECURITY.md)
+See [LICENSING.md](./LICENSING.md) and [SECURITY.md](./SECURITY.md) for details.
 
 ---
 
 ## Contributing
 
-We welcome contributions to `@toolveto/core`, `toolveto` CLI, and `@toolveto/shield`. Please see [CONTRIBUTING.md](./CONTRIBUTING.md) for local development instructions.
+Contributions to `@toolveto/core`, `toolveto` CLI, and `@toolveto/shield` are welcome. See [CONTRIBUTING.md](./CONTRIBUTING.md) for local development instructions.

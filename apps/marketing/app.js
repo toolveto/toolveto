@@ -66,39 +66,39 @@ const WRECKS = [
   {
     id: "double-charge",
     tag: "WRECK 01",
-    title: "The $340 Double-Charge",
-    subtitle: "Transient network timeout triggers un-idempotent retry storm",
-    vetoClass: "VETO_STATE_CORRUPTION",
+    title: "The Retry Double-Charge",
+    subtitle: "Transient network timeout triggers un-idempotent mutation replay",
+    vetoClass: "VETO_IDEMP",
     checkId: "TC-IDEMP-001 / TC-IDEMP-002",
-    financialLoss: "$340.00",
-    lossLabel: "Direct Customer Overcharge",
-    affectedRate: "100% of tested servers",
+    financialLoss: "2× – 10×",
+    lossLabel: "Duplicate Charges / Writes on Retry",
+    affectedRate: "Any un-idempotent mutation tool",
     steps: [
       { sender: "Agent", text: "Calling create_payment_intent({ amount: 3400, customer: 'cus_9a2b' })...", status: "pending" },
-      { sender: "Network", text: "Gateway timeout (504) after 4000ms. Socket drop.", status: "warn" },
+      { sender: "Network", text: "Gateway timeout (504) after 4000ms. Socket drop after upstream commit.", status: "warn" },
       { sender: "Agent", text: "Timeout encountered. Retrying transaction attempt #2...", status: "pending" },
-      { sender: "Server", text: "Charge 1 succeeded: ch_101 ($34.00). Charge 2 created: ch_102 ($34.00)!", status: "error" },
-      { sender: "ToolVeto", text: "CRITICAL VETO: Sequential replay detected without idempotencyKey. Merge Blocked.", status: "veto" }
+      { sender: "Server", text: "Charge 1 succeeded: ch_101. Charge 2 created: ch_102 (duplicate mutation)!", status: "error" },
+      { sender: "ToolVeto", text: "CRITICAL VETO: Sequential replay executed without idempotencyKey. Merge Blocked.", status: "veto" }
     ],
-    codeDiff: `// ToolVeto Fix (FastMCP / Zod):
-+ idempotencyKey: z.string().uuid().describe("Unique token preventing duplicate charges on retry"),
-+ if (await cache.has(idempotencyKey)) return cache.get(idempotencyKey);`
+    codeDiff: `// ToolVeto Fix: Enforce Idempotency via @toolveto/shield or Schema + Dedup Store
++ import { shield } from '@toolveto/shield';
++ export default shield(server, { idempotency: true, loopLimit: { count: 5, windowMs: 30_000 } });`
   },
   {
     id: "runaway-loop",
     tag: "WRECK 02",
     title: "The 47× Runaway Retry Loop",
-    subtitle: "Raw 500 error string leaves LLM blind; repeating identical call 47 times",
+    subtitle: "Raw 500 error string leaves LLM blind; repeating identical call until budget exhausts",
     vetoClass: "VETO_PANIC",
     checkId: "TC-FUZZ-001 / TC-ERR-001",
-    financialLoss: "$28.40",
-    lossLabel: "Wasted LLM Token Budget",
-    affectedRate: "140,000 Tokens Burned",
+    financialLoss: "10× – 40×",
+    lossLabel: "Wasted LLM Token & Turn Spend",
+    affectedRate: "Opaque 500 / stack-trace responses",
     steps: [
       { sender: "Agent", text: "Calling schedule_meeting({ date: 'tomorrow morning', user: 'u_89' })...", status: "pending" },
       { sender: "Server", text: "500 Internal Server Error: TypeError: Cannot read property 'split' of undefined at parseDate()", status: "error" },
       { sender: "Agent", text: "Error gave no parameter context. Retrying: schedule_meeting({ date: 'tomorrow morning' })... (Attempt 2/47)", status: "warn" },
-      { sender: "Server", text: "500 Internal Server Error (Identical stack trace repeated 47 times until token window exhausted)", status: "error" },
+      { sender: "Server", text: "500 Internal Server Error (Identical stack trace repeated until token window exhausted)", status: "error" },
       { sender: "ToolVeto", text: "CRITICAL VETO: Error response lacks parameter citation and self-correction format. Merge Blocked.", status: "veto" }
     ],
     codeDiff: `// ToolVeto Fix: Structured Self-Correction Error
@@ -329,19 +329,10 @@ function initHeroCopyTabs() {
   const copyBtn = document.getElementById("hero-copy-btn");
 
   const commands = {
-    npx: "npx toolveto@latest check ./src/mcp-server.ts",
-    pnpm: "pnpm dlx toolveto check ./src/mcp-server.ts",
-    docker: "docker run --rm -v $(pwd):/app ghcr.io/toolveto/toolveto check /app",
-    action: `name: ToolVeto Crash Test
-on: [pull_request]
-jobs:
-  crash-test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: toolveto/toolveto@v1
-        with:
-          target: "./src/mcp-server.ts"`
+    npx: "npx toolveto@latest check",
+    cbom: "npx toolveto@latest cbom https://mcp.example.com -o cbom.cdx.json",
+    docker: "docker run --rm -v \"$(pwd):/work\" ghcr.io/toolveto/toolveto check",
+    action: `- uses: actions/checkout@v4\n- uses: toolveto/toolveto@v1`
   };
 
   tabs.forEach(tab => {

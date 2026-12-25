@@ -1,0 +1,15 @@
+- id: toolveto-check
+  name: ToolVeto MCP Reliability Gate
+  description: Run deterministic MCP reliability & safety checks before commit ($0, zero LLM keys).
+  entry: npx --yes toolveto@latest check . --no-telemetry --skip-update-check
+  language: system
+  pass_filenames: false
+  always_run: true
+
+- id: toolveto-cbom
+  name: ToolVeto MCP CycloneDX 1.6 CBOM Guard
+  description: Audit MCP configs for plaintext HTTP endpoints and emit CycloneDX 1.6 Post-Quantum CBOM posture.
+  entry: npx --yes toolveto@latest cbom . --offline --fail-on-plaintext
+  language: system
+  pass_filenames: false
+  always_run: true
