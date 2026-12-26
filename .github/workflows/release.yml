@@ -235,7 +235,8 @@ jobs:
         run: |
           PACK_DIR="${{ steps.pack.outputs.pack_dir }}"
           CLI_VER="$(node -p "require('./packages/cli/package.json').version")"
-          CLI_TGZ="$(ls "$PACK_DIR"/toolveto-*.tgz | grep -v 'toolveto-gateway' | head -n 1)"
+          CLI_TGZ="$PACK_DIR/toolveto-${CLI_VER}.tgz"
+          test -f "$CLI_TGZ" || { echo "❌ Expected CLI tarball not found at $CLI_TGZ"; exit 1; }
           node scripts/gen-homebrew-formula.mjs \
             --version "$CLI_VER" \
             --tarball "$CLI_TGZ" \
