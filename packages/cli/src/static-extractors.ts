@@ -660,15 +660,77 @@ export function parsePythonSourceForTools(source: string, filePath = 'server.py'
     return { properties, required };
   };
 
-  // 1. Decorated MCP / FastMCP / Gradio @gr.mcp.tool / NVIDIA NeMo @register_function handlers
-  const decoRe =
-    /@(?:[A-Za-z_][\w.]*\.tool|register_function|register_tool)\s*(?:\(([^)]*)\))?\s*(?:\r?\n\s*@[A-Za-z_][\w.]*(?:\([^)]*\))?)*\s*\r?\n\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/g;
+  const resolvePythonStringConst = (ident: string): string | undefined => {
+    const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const tripleRe = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*=\\s*(?:r|f|u)?(?:"""([\\s\\S]*?)"""|'''([\\s\\S]*?)''')`);
+    const tripleM = tripleRe.exec(source);
+    if (tripleM) {
+      return (tripleM[1] ?? tripleM[2] ?? '').trim().replace(/\s+/g, ' ');
+    }
+    const assignRe = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*=\\s*\\(`);
+    const assignM = assignRe.exec(source);
+    if (assignM) {
+      const parenStart = assignM.index + assignM[0].length - 1;
+      const balanced = extractBalancedDelim(source, parenStart, '(', ')', true);
+      if (balanced) {
+        const parts: string[] = [];
+        const litRe = /(?:r|f|u)?(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')/g;
+        let lm: RegExpExecArray | null;
+        while ((lm = litRe.exec(balanced.content)) !== null) {
+          parts.push((lm[1] ?? lm[2] ?? '').replace(/\\n/g, ' ').replace(/\\t/g, ' '));
+        }
+        if (parts.length > 0) return parts.join('').trim().replace(/\s+/g, ' ');
+      }
+    }
+    const singleRe = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*=\\s*(?:r|f|u)?(?:"((?:\\\\.|[^"\\\\])*)"|'((?:\\\\.|[^'\\\\])*)')`);
+    const singleM = singleRe.exec(source);
+    if (singleM) {
+      return (singleM[1] ?? singleM[2] ?? '').trim().replace(/\s+/g, ' ');
+    }
+    return undefined;
+  };
+
+  // 1. Decorated MCP / FastMCP / MCPServer / Gradio @gr.mcp.tool / NVIDIA NeMo @register_function handlers
+  const decoStartRe = /@(?:[A-Za-z_][\w.]*\.tool|register_function|register_tool)\b/g;
   let match: RegExpExecArray | null;
 
-  while ((match = decoRe.exec(source)) !== null) {
-    const decoratorArgs = match[1] || '';
-    const fnName = match[2]!;
-    const paramsOpen = match.index + match[0].length - 1;
+  while ((match = decoStartRe.exec(source)) !== null) {
+    let cursor = match.index + match[0].length;
+    while (cursor < source.length && /[ \t]/.test(source[cursor]!)) cursor++;
+
+    let decoratorArgs = '';
+    if (source[cursor] === '(') {
+      const balancedDeco = extractBalancedDelim(source, cursor, '(', ')', true);
+      if (!balancedDeco) continue;
+      decoratorArgs = balancedDeco.content;
+      cursor = balancedDeco.endIndex + 1;
+    }
+
+    // Advance past trailing whitespace, `# comments`, blank lines, and stacked decorators before `def`
+    while (cursor < source.length) {
+      while (cursor < source.length && /[ \t\r\n]/.test(source[cursor]!)) cursor++;
+      if (source[cursor] === '#') {
+        while (cursor < source.length && source[cursor] !== '\n') cursor++;
+        continue;
+      }
+      if (source[cursor] === '@') {
+        cursor++;
+        while (cursor < source.length && /[A-Za-z0-9_.]/.test(source[cursor]!)) cursor++;
+        while (cursor < source.length && /[ \t]/.test(source[cursor]!)) cursor++;
+        if (source[cursor] === '(') {
+          const otherDeco = extractBalancedDelim(source, cursor, '(', ')', true);
+          if (!otherDeco) break;
+          cursor = otherDeco.endIndex + 1;
+        }
+        continue;
+      }
+      break;
+    }
+
+    const defMatch = /^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/.exec(source.slice(cursor));
+    if (!defMatch) continue;
+    const fnName = defMatch[1]!;
+    const paramsOpen = cursor + defMatch[0].length - 1;
     const balancedParams = extractBalancedDelim(source, paramsOpen, '(', ')', true);
     if (!balancedParams) continue;
 
@@ -676,8 +738,16 @@ export function parsePythonSourceForTools(source: string, filePath = 'server.py'
     const docMatch = afterParams.match(/^\s*(?:->[^:]+)?:\s*\r?\n\s*(?:"""([\s\S]*?)"""|'''([\s\S]*?)''')/);
     const docstring = (docMatch?.[1] || docMatch?.[2] || '').trim().replace(/\s+/g, ' ');
 
-    const decNameMatch = decoratorArgs.match(/name\s*=\s*(['"])([^'"]+)\1/);
-    const decDescMatch = decoratorArgs.match(/description\s*=\s*(['"])([^'"]+)\1/);
+    const decNameMatch = decoratorArgs.match(/\bname\s*=\s*(['"])([^'"]+)\1/);
+    const decDescLitMatch = decoratorArgs.match(/\bdescription\s*=\s*(?:"""([\s\S]*?)"""|'''([\s\S]*?)'''|(['"])([^'"]+)\3)/);
+    let decDesc = (decDescLitMatch?.[1] || decDescLitMatch?.[2] || decDescLitMatch?.[4] || '').trim().replace(/\s+/g, ' ');
+    if (!decDesc) {
+      const decDescIdent = decoratorArgs.match(/\bdescription\s*=\s*([A-Z_][A-Z0-9_]*)\b/);
+      if (decDescIdent?.[1]) {
+        decDesc = resolvePythonStringConst(decDescIdent[1]) || '';
+      }
+    }
+
     const toolName = decNameMatch?.[2] || fnName;
     if (seen.has(toolName)) continue;
     seen.add(toolName);
@@ -685,10 +755,10 @@ export function parsePythonSourceForTools(source: string, filePath = 'server.py'
     const { properties, required } = parsePythonParams(balancedParams.content);
 
     const annotations: McpToolAnnotations = {};
-    const ro = decoratorArgs.match(/readOnlyHint\s*[:=]\s*(True|False)/);
-    const dest = decoratorArgs.match(/destructiveHint\s*[:=]\s*(True|False)/);
-    const idemp = decoratorArgs.match(/idempotentHint\s*[:=]\s*(True|False)/);
-    const ow = decoratorArgs.match(/openWorldHint\s*[:=]\s*(True|False)/);
+    const ro = decoratorArgs.match(/(?:readOnlyHint|read_only_hint)\s*[:=]\s*(True|False)/);
+    const dest = decoratorArgs.match(/(?:destructiveHint|destructive_hint)\s*[:=]\s*(True|False)/);
+    const idemp = decoratorArgs.match(/(?:idempotentHint|idempotent_hint)\s*[:=]\s*(True|False)/);
+    const ow = decoratorArgs.match(/(?:openWorldHint|open_world_hint)\s*[:=]\s*(True|False)/);
     if (ro) annotations.readOnlyHint = ro[1] === 'True';
     if (dest) annotations.destructiveHint = dest[1] === 'True';
     if (idemp) annotations.idempotentHint = idemp[1] === 'True';
@@ -696,7 +766,7 @@ export function parsePythonSourceForTools(source: string, filePath = 'server.py'
 
     tools.push({
       name: toolName,
-      description: decDescMatch?.[2] || docstring || undefined,
+      description: decDesc || docstring || undefined,
       inputSchema: { type: 'object', properties, ...(required.length > 0 ? { required } : {}) },
       ...(Object.keys(annotations).length > 0 ? { annotations, ...annotations } : {}),
       sourceLocation: { file: filePath, line: lineNumberAt(source, match.index), language: 'python' },

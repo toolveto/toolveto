@@ -43,10 +43,18 @@ const ALLOWED_EXTRACT_EXTENSIONS = new Set([
   '.yaml',
   '.yml',
   '.py',
+  '.toml',
   '.go',
   '.html',
   '.md',
 ]);
+
+export interface TarExtractOptions {
+  /** Strip the first path segment (e.g. GitHub `<owner>-<repo>-<sha>/` or PyPI sdist `<pkg>-<ver>/`). */
+  stripTopLevelDir?: boolean;
+  /** Only extract entries under this relative POSIX subpath, rebasing extracted files to destDir. */
+  subpathPrefix?: string;
+}
 
 export function isNpmTarget(raw?: string): boolean {
   return typeof raw === 'string' && /^npm:/i.test(raw.trim());
@@ -100,7 +108,7 @@ export function parseNpmTargetSpec(raw: string): ParsedNpmSpec {
   };
 }
 
-function isLoopbackHost(hostname: string): boolean {
+export function isLoopbackHost(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
   return h === 'localhost' || h === '127.0.0.1' || h === '::1';
 }
@@ -132,9 +140,16 @@ function parsePaxPath(paxData: Buffer): string | undefined {
  * Pure-Node, zero-shell POSIX ustar .tgz extractor with zip-slip, symlink, and tar-bomb protection.
  * Extracts only regular source/manifest files relevant to static MCP inspection.
  */
-export function extractTarGzSafely(tgzBuffer: Buffer, destDir: string): number {
+export function extractTarGzSafely(
+  tgzBuffer: Buffer,
+  destDir: string,
+  options: TarExtractOptions = {}
+): number {
   const tarBuf = zlib.gunzipSync(tgzBuffer, { maxOutputLength: MAX_EXTRACTED_BYTES * 2 });
   const realDest = fs.realpathSync(destDir);
+  const normalizedSubpath = options.subpathPrefix
+    ? options.subpathPrefix.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    : '';
   let offset = 0;
   let filesExtracted = 0;
   let totalBytes = 0;
@@ -182,13 +197,30 @@ export function extractTarGzSafely(tgzBuffer: Buffer, destDir: string): number {
     }
     if (!rawEntryName || rawEntryName.includes('\0')) continue;
 
-    // Strip standard npm leading `package/` prefix and normalize slashes
+    // Normalize slashes and strip leading archive directory prefix
     let relPath = rawEntryName.replace(/\\/g, '/').replace(/^\.\//, '');
-    if (relPath.startsWith('package/')) {
+    if (options.stripTopLevelDir) {
+      const firstSlash = relPath.indexOf('/');
+      if (firstSlash === -1) continue;
+      relPath = relPath.slice(firstSlash + 1);
+    } else if (relPath.startsWith('package/')) {
       relPath = relPath.slice('package/'.length);
     }
     if (!relPath || relPath.startsWith('/') || relPath.includes('..')) {
       continue;
+    }
+
+    if (normalizedSubpath) {
+      if (relPath === normalizedSubpath) {
+        relPath = path.posix.basename(relPath);
+      } else if (relPath.startsWith(`${normalizedSubpath}/`)) {
+        relPath = relPath.slice(normalizedSubpath.length + 1);
+      } else {
+        continue;
+      }
+      if (!relPath || relPath.startsWith('/') || relPath.includes('..')) {
+        continue;
+      }
     }
 
     const ext = path.extname(relPath).toLowerCase();

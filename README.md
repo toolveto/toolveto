@@ -29,14 +29,16 @@ ToolVeto gives you **3 zero-signup open-source commands**:
 
 ## Quickstart
 
-### 1. Scan Any MCP Repo or npm Package (Zero Setup, `$0`, 0 LLM Keys)
+### 1. Scan Any MCP Repo, npm, PyPI, or GitHub Target (Zero Setup, `$0`, 0 LLM Keys)
 
 ```bash
 # Scan the current MCP repository (defaults to `.`)
 npx toolveto@latest check
 
-# Zero-clone static scan of any published npm MCP server (never executes code)
+# Zero-clone static scan of any npm, PyPI, or GitHub MCP server (never executes code)
 npx toolveto@latest check npm:@modelcontextprotocol/server-filesystem
+npx toolveto@latest check pypi:mcp-server-git
+npx toolveto@latest check github:modelcontextprotocol/servers/src/fetch
 
 # Install locally via one-line installer or run via Docker (zero Node required)
 curl -sSfL https://toolveto.ai/install.sh | sh
@@ -122,7 +124,7 @@ export default shield(myMcpServer, {
 
 ### Zero-Config GitHub Action (`toolveto/toolveto@v1`)
 
-Blocks critical MCP regressions on pull requests and uploads native alerts to **GitHub Security → Code Scanning** (SARIF 2.1.0) with **zero API keys or secrets required**:
+Blocks critical MCP regressions on pull requests, uploads native alerts to **GitHub Security → Code Scanning** (SARIF 2.1.0), and optionally generates a **CycloneDX 1.6 Post-Quantum CBOM** with **zero API keys or secrets required**:
 
 ```yaml
 name: ToolVeto MCP Gate
@@ -137,6 +139,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: toolveto/toolveto@v1
+        with:
+          cbom: 'true'
+          cbom-fail-on-plaintext: 'true'
+```
+
+Or scaffold GitHub Actions / GitLab CI, pre-commit hooks, and a starter `.toolvetoignore` in one command:
+
+```bash
+npx toolveto@latest init --with-cbom --pre-commit --with-ignore
 ```
 
 ### Pre-Commit Hook

@@ -73,8 +73,9 @@ export function createProgram(): Command {
         'Quickstart Examples:',
         '  $ toolveto check                                                  # Scan current MCP repo ($0, 0 LLM keys)',
         '  $ toolveto check npm:@modelcontextprotocol/server-filesystem      # Zero-clone static scan of any npm MCP server',
+        '  $ toolveto check pypi:mcp-server-git                              # Zero-clone static scan of any Python PyPI MCP server',
+        '  $ toolveto check github:modelcontextprotocol/servers/src/fetch    # Zero-clone static scan of any GitHub MCP repo/subpath',
         '  $ toolveto cbom https://mcp.example.com                           # Live TLS 1.3 ML-KEM-768 + OAuth JWKS CBOM',
-        '  $ toolveto cbom -o mcp-cbom.cdx.json                              # Export CycloneDX 1.6 CBOM for local IDE fleet',
         '  $ toolveto wrap --client cursor                                   # Protect local Cursor MCP servers with @toolveto/shield',
         ''
       );
@@ -85,12 +86,14 @@ export function createProgram(): Command {
   program
     .command('check')
     .description('Run 46 deterministic MCP checks (+4 doctor = 50 Free checks across 22 invariant families; <90s, $0, zero LLM)')
-    .argument('[target]', 'Local MCP server directory, binary, Streamable HTTP URL, or npm:<package>[@version]', '.')
+    .argument('[target]', 'Local MCP path, Streamable HTTP URL, npm:<pkg>, pypi:<pkg>, or github:<owner>/<repo>[@ref][/<subpath>]', '.')
     .option('--with-llm', 'Enable Stage 4 LLM E_heal self-heal judge (requires API key)')
     .option('--allow-destructive', 'Authorize live stateful replay and concurrent burst mutations (D1)')
     .option('--allow-exec', 'Authorize spawning local server entrypoint scripts or binaries discovered inside target directory')
     .option('--ephemeral-mock', 'Zero-setup ephemeral mock evaluation on static manifests with SIMULATED runtime evidence')
     .option('--registry-url <url>', 'Custom npm registry URL for zero-clone `npm:<package>` scanning')
+    .option('--pypi-url <url>', 'Custom PyPI base URL for zero-clone `pypi:<package>` scanning')
+    .option('--github-api-url <url>', 'Custom GitHub API base URL for zero-clone `github:<owner>/<repo>` scanning')
     .option('--json', 'Output machine-readable JSON report')
     .option('-f, --format <format>', 'Output format: table, detailed, terminal, json, github-pr, or sarif', 'table')
     .option('--profile <profile>', 'Certification profile: default or nvidia-nim (GPU waste & KV-cache bomb gate)', 'default')
@@ -183,11 +186,15 @@ export function createProgram(): Command {
 
   program
     .command('init')
-    .description('Initialize ToolVeto GitHub Actions / GitLab CI reliability gate workflow')
+    .description('Initialize ToolVeto CI workflows (GitHub Actions / GitLab CI / pre-commit), CBOM export & .toolvetoignore')
     .argument('[target]', 'Target repository root directory', '.')
-    .option('--ci <provider>', 'CI provider: github-actions | gitlab', 'github-actions')
-    .option('-o, --output <path>', 'Custom output path for CI workflow file')
-    .option('-f, --force', 'Overwrite existing CI workflow file')
+    .option('--ci <provider>', 'CI provider: github-actions | gitlab | pre-commit', 'github-actions')
+    .option('-o, --output <path>', 'Custom output path for CI workflow or config file')
+    .option('-f, --force', 'Overwrite existing CI workflow or config file')
+    .option('--with-cbom', 'Include CycloneDX 1.6 Post-Quantum CBOM generation & artifact upload in generated CI config')
+    .option('--cbom-target <target>', 'Remote MCP URL or path to scan during CI CBOM step (implies --with-cbom)')
+    .option('--pre-commit', 'Also scaffold .pre-commit-config.yaml using ToolVeto pre-commit hooks')
+    .option('--with-ignore', 'Also scaffold a starter .toolvetoignore file with expiration date syntax')
     .option('--api-url <url>', 'ToolVeto Cloud API base URL')
     .action(async (target, options) => {
       await initCommand(target, options);
@@ -353,3 +360,5 @@ export * from './stdio-proxy.js';
 export * from './discovery.js';
 export * from './commands/cbom.js';
 export * from './npm-scanner.js';
+export * from './remote-registry-scanner.js';
+export * from './commands/init.js';

@@ -44,6 +44,8 @@ export interface CheckCommandOptions {
   ignore?: boolean;
   quiet?: boolean;
   registryUrl?: string;
+  pypiUrl?: string;
+  githubApiUrl?: string;
 }
 
 export interface NvidiaNimCertificationReport {
@@ -492,6 +494,8 @@ export async function checkCommand(
       keepClientOpen: true,
       demoFallbackTools: DEMO_CHECK_TOOLS,
       registryUrl: options.registryUrl,
+      pypiUrl: options.pypiUrl,
+      githubApiUrl: options.githubApiUrl,
     });
     tools = discovered.tools;
     client = discovered.client;
@@ -514,7 +518,9 @@ export async function checkCommand(
 
     const checkStartMs = Date.now();
     const localTargetDir =
-      cleanTarget && !cleanTarget.startsWith('http') && !/^npm:/i.test(cleanTarget) ? cleanTarget : '.';
+      cleanTarget && !cleanTarget.startsWith('http') && !/^(?:npm|pypi|github|gh):/i.test(cleanTarget)
+        ? cleanTarget
+        : '.';
     const ignoreFile = options.ignoreFile || options.ignorefile;
     const noIgnore = options.noIgnore === true || options.ignore === false;
     const summary =

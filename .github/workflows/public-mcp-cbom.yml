@@ -1,0 +1,126 @@
+name: Weekly Public MCP Post-Quantum CBOM Pulse
+
+on:
+  schedule:
+    # Mondays at 14:00 UTC
+    - cron: '0 14 * * 1'
+  workflow_dispatch:
+    inputs:
+      force_pr:
+        description: 'Open or update PR even if cryptographic posture is unchanged'
+        type: boolean
+        default: false
+      timeout_ms:
+        description: 'Per-endpoint TLS/OAuth probe timeout in milliseconds'
+        type: string
+        default: '5000'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: public-mcp-cbom-pulse
+  cancel-in-progress: true
+
+jobs:
+  cbom-pulse:
+    name: Probe Public Remote MCP Endpoints (CycloneDX 1.6 CBOM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.5.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install Dependencies & Build Core/CLI
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @toolveto/core run build
+          pnpm --filter toolveto run build
+
+      - name: Snapshot Previous Posture
+        run: |
+          cp benchmarks/public-mcp-cbom/results.json "${RUNNER_TEMP:-/tmp}/prev-results.json"
+
+      - name: Run Live Public MCP Post-Quantum CBOM Benchmark
+        env:
+          PROBE_TIMEOUT_MS: ${{ inputs.timeout_ms || '5000' }}
+        run: |
+          node scripts/scan-public-mcp-cbom.mjs --timeout-ms "$PROBE_TIMEOUT_MS"
+
+      - name: Detect Meaningful Cryptographic Posture Drift
+        id: drift
+        env:
+          PREV_FILE: ${{ runner.temp }}/prev-results.json
+          CURR_FILE: benchmarks/public-mcp-cbom/results.json
+          FORCE_PR: ${{ inputs.force_pr || 'false' }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const normalize = (file) => {
+              const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+              const endpoints = (doc.endpoints || []).map((e) => ({
+                name: e.name,
+                url: e.url,
+                tlsVersion: e.tls?.tlsVersion || null,
+                kemGroup: e.tls?.kemGroup || null,
+                pqcKemNegotiated: Boolean(e.tls?.pqcKemNegotiated),
+                certKeyAlgorithm: e.tls?.certKeyAlgorithm || null,
+                oauthAlgs: Array.isArray(e.oauth?.signingAlgorithms) ? [...e.oauth.signingAlgorithms].sort() : [],
+                oauthPqReady: Boolean(e.oauth?.pqcJwtReady),
+                hndlPriority: e.hndlPriority || null,
+              }));
+              return JSON.stringify(endpoints);
+            };
+            const prev = normalize(process.env.PREV_FILE);
+            const curr = normalize(process.env.CURR_FILE);
+            const changed = prev !== curr || process.env.FORCE_PR === "true";
+            console.log(`Posture changed: ${prev !== curr} (force_pr=${process.env.FORCE_PR})`);
+            if (process.env.GITHUB_OUTPUT) {
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `changed=${changed}\n`);
+            }
+          '
+
+      - name: Upload CycloneDX 1.6 CBOM & Report Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-mcp-cbom-pulse
+          path: |
+            benchmarks/public-mcp-cbom/cbom.cdx.json
+            benchmarks/public-mcp-cbom/results.json
+            benchmarks/public-mcp-cbom/STATE_OF_MCP_CRYPTO_CBOM_2026.md
+
+      - name: Open or Update Automated Posture Drift PR
+        if: steps.drift.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="chore/cbom-pulse-auto"
+          git config user.name "toolveto-cbom-bot[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add benchmarks/public-mcp-cbom/cbom.cdx.json benchmarks/public-mcp-cbom/results.json benchmarks/public-mcp-cbom/STATE_OF_MCP_CRYPTO_CBOM_2026.md
+          if git diff --cached --quiet; then
+            echo "No file changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(cbom): update weekly live public MCP Post-Quantum CBOM posture"
+          git push --force-with-lease origin "$BRANCH"
+          if ! gh pr view "$BRANCH" >/dev/null 2>&1; then
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(cbom): update live public MCP Post-Quantum CBOM posture" \
+              --body "Automated weekly CycloneDX 1.6 Post-Quantum CBOM probe across the public hosted remote MCP benchmark endpoints (\`scripts/scan-public-mcp-cbom.mjs\`). Review \`benchmarks/public-mcp-cbom/STATE_OF_MCP_CRYPTO_CBOM_2026.md\` for TLS 1.3 \`X25519MLKEM768\` and OAuth JWKS \`ML-DSA\` changes."
+          fi
