@@ -263,12 +263,12 @@ export function evaluateToolsLocally(tools) {
     }
   }
 
-  // Calculate composite score
+  // Calculate composite score (matching @toolveto/core weights: D1 35%, D2 20%, D3 20%, D4 15%, D5 10%)
   const baseScore = Math.round(
-    d1Score * 0.30 +
-    d2Score * 0.25 +
-    d3Score * 0.25 +
-    d4Score * 0.10 +
+    d1Score * 0.35 +
+    d2Score * 0.20 +
+    d3Score * 0.20 +
+    d4Score * 0.15 +
     d5Score * 0.10
   );
 
@@ -504,7 +504,7 @@ function initPlayground() {
       if (res.findings.length === 0) {
         const passNote = document.createElement("div");
         passNote.className = "pass-note";
-        passNote.textContent = "All 50 deterministic checks across 22 invariant families passed! Zero vetoes triggered.";
+        passNote.textContent = "All client-side Crash Lab schema checks passed! Run `npx toolveto@latest check` locally for the full 50-check deterministic suite.";
         findingsContainer.appendChild(passNote);
       } else {
         res.findings.forEach(f => {
@@ -543,7 +543,7 @@ function initPlayground() {
       } else if (tools.length === 0) {
         fixDiffContainer.textContent = "// Add at least one MCP tool definition to generate automated Zod / FastMCP remediation diffs.";
       } else {
-        fixDiffContainer.textContent = "// No schema fixes needed! Your tool contracts meet 100/100 Platinum Tier standards.";
+        fixDiffContainer.textContent = "// No client-side Crash Lab schema issues detected. Run `npx toolveto@latest check` locally for the full 50-check deterministic suite.";
       }
     }
   }

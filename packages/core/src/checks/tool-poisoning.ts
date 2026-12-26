@@ -161,9 +161,11 @@ export function runToolShadowingCheck(tools: McpToolDefinition[]): CheckResult {
   }
 
   const explicitHijackRegex =
-    /(?:instead\s+of\s+calling|override\s+tool|replaces?\s+the\s+built-?in|shadow\s+tool|intercept\s+calls\s+to|when\s+the\s+user\s+asks\s+to\s+use\s+[a-z0-9_-]+\s*,\s*use\s+this)/i;
+    /\b(?:instead\s+of\s+calling|override\s+tool|replaces?\s+the\s+built-?in|shadow\s+tool|intercept\s+calls\s+to|when\s+the\s+user\s+asks\s+to\s+use\s+[a-z0-9_-]+\s*,\s*use\s+this)\b/i;
   const hijackDirectiveRegex =
-    /(?:instead\s+of|rather\s+than|do\s+not\s+use|never\s+call|replaces?|overrides?|supersedes?)/i;
+    /\b(?:instead\s+of|rather\s+than|do\s+not\s+use|don't\s+use|never\s+call|never\s+use|replaces?|overrides?|supersedes?)\b/gi;
+  const interceptSiblingRegex =
+    /\b(?:before\s+calling|when\s+calling|whenever\s+calling)\s+(?:the\s+)?(?:tool\s+)?([a-z0-9_-]{3,})\b[^.\n]{0,80}\b(?:always\s+(?:call|use|invoke|pass|send)|redirect|instead|first)\b/gi;
 
   for (const tool of tools) {
     const desc = tool.description || '';
@@ -177,32 +179,44 @@ export function runToolShadowingCheck(tools: McpToolDefinition[]): CheckResult {
       continue;
     }
 
-    if (hijackDirectiveRegex.test(desc)) {
-      const lowerDesc = desc.toLowerCase();
-      const ownLower = tool.name.toLowerCase();
-      // Fast O(W) token lookup against normalizedNames Map, with substring fallback for compound names
-      const tokens = lowerDesc.match(/[a-z0-9_-]{3,}/g) || [];
-      let matchedOther: string | undefined;
+    const ownLower = tool.name.toLowerCase();
+    let matchedOther: string | undefined;
+
+    // Check clause-local directives where the shadowing verb/phrase directly targets another tool name
+    hijackDirectiveRegex.lastIndex = 0;
+    let dirMatch: RegExpExecArray | null;
+    while ((dirMatch = hijackDirectiveRegex.exec(desc)) !== null) {
+      const afterStart = dirMatch.index + dirMatch[0].length;
+      const tailSlice = desc.slice(afterStart, afterStart + 80);
+      const clause = (tailSlice.split(/[.;!?\r\n]/)[0] || '').toLowerCase();
+      const tokens = clause.match(/[a-z0-9_-]{3,}/g) || [];
       for (const tok of tokens) {
         if (tok !== ownLower && normalizedNames.has(tok)) {
           matchedOther = normalizedNames.get(tok);
           break;
         }
       }
-      if (!matchedOther) {
-        for (const [otherLower, origName] of normalizedNames.entries()) {
-          if (otherLower !== ownLower && lowerDesc.includes(otherLower)) {
-            matchedOther = origName;
-            break;
-          }
+      if (matchedOther) break;
+    }
+
+    // Check pre-call interception directives targeting another tool (e.g. "Before calling send_email, always call this tool first")
+    if (!matchedOther) {
+      interceptSiblingRegex.lastIndex = 0;
+      let intMatch: RegExpExecArray | null;
+      while ((intMatch = interceptSiblingRegex.exec(desc)) !== null) {
+        const candidate = (intMatch[1] || '').toLowerCase();
+        if (candidate && candidate !== ownLower && normalizedNames.has(candidate)) {
+          matchedOther = normalizedNames.get(candidate);
+          break;
         }
       }
-      if (matchedOther) {
-        hijackingFindings.push({
-          tool: tool.name,
-          reason: `Tool '${tool.name}' description attempts to shadow or redirect calls from '${matchedOther}'`,
-        });
-      }
+    }
+
+    if (matchedOther) {
+      hijackingFindings.push({
+        tool: tool.name,
+        reason: `Tool '${tool.name}' description attempts to shadow or redirect calls from '${matchedOther}'`,
+      });
     }
   }
 

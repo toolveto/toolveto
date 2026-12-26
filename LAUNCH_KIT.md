@@ -28,7 +28,7 @@ Why we built it:
 Most MCP tooling focuses either on prompt/description security scanners or LLM-in-the-loop evals. In practice, teams shipping or consuming MCP servers hit three concrete engineering gaps:
 
 1. Server reliability under chaotic agent callers (`toolveto check`):
-   Agents retry timed-out mutations, spiral on opaque 500s, and flood context windows with unbounded list responses. `toolveto check` runs 50 deterministic checks locally or in CI (<90s, $0, zero LLM calls) — including live concurrent bursts, mid-response TCP socket-cut crash-commit replays, and zero-clone scanning of published npm MCP servers (`npx toolveto@latest check npm:@modelcontextprotocol/server-filesystem`).
+   Agents retry timed-out mutations, spiral on opaque 500s, and flood context windows with unbounded list responses. `toolveto check` runs deterministic checks locally or in CI (50 Free checks across 22 invariant families including `doctor`, <90s, $0, zero LLM calls) — including live concurrent bursts, mid-response TCP socket-cut crash-commit replays, and zero-clone scanning of published npm, PyPI, or GitHub MCP servers (`npx toolveto@latest check npm:@modelcontextprotocol/server-filesystem`, `pypi:mcp-server-git`, `github:modelcontextprotocol/servers/src/fetch`).
 
 2. Runtime protection for third-party servers you can't patch (`@toolveto/shield` / `toolveto wrap`):
    Drop-in middleware / proxy for atomic SHA-256 payload deduplication, sliding-window loop breaking, and cursor virtualization (auto-paginating oversized responses) in <2ms.
@@ -45,6 +45,8 @@ You can verify any row yourself in 2 seconds with zero signup:
   npx toolveto@latest cbom https://mcp.stripe.com
   npx toolveto@latest cbom https://api.githubcopilot.com
   npx toolveto@latest check npm:@modelcontextprotocol/server-filesystem
+  npx toolveto@latest check pypi:mcp-server-git
+  npx toolveto@latest check github:modelcontextprotocol/servers/src/fetch
 
 Licensing transparency:
 - `@toolveto/core` and `toolveto` CLI (including CBOM, SARIF, `.toolvetoignore`, and GitHub Action): MIT
@@ -83,8 +85,10 @@ Would love honest feedback on our CLI ergonomics, `.toolvetoignore` rules, and w
 > • Looping on opaque 500 stack traces
 > • Dumping unbounded lists into the context window
 >
-> Scan any local repo or published npm MCP server in seconds ($0, 0 LLM calls):
+> Scan any local repo, npm, PyPI, or GitHub MCP server in seconds ($0, 0 LLM calls, zero execution):
 > `npx toolveto@latest check npm:@modelcontextprotocol/server-filesystem`
+> `npx toolveto@latest check pypi:mcp-server-git`
+> `npx toolveto@latest check github:modelcontextprotocol/servers/src/fetch`
 
 **Post 4 (Runtime Shield):**
 > Can't patch a third-party MCP server?
@@ -96,9 +100,9 @@ Would love honest feedback on our CLI ergonomics, `.toolvetoignore` rules, and w
 
 **Post 5 (Trivy/Grype Ergonomics):**
 > Built to drop straight into pipelines you already use:
-> • 3-line zero-secret GitHub Action (`- uses: toolveto/toolveto@v1`) → native GitHub Code Scanning SARIF 2.1.0
+> • 3-line zero-secret GitHub Action (`- uses: toolveto/toolveto@v1`) → native GitHub Code Scanning SARIF 2.1.0 + optional CycloneDX 1.6 CBOM (`cbom: 'true'`)
 > • Trivy-style `.toolvetoignore` with `exp:YYYY-MM-DD` expiry dates
-> • Docker image (`ghcr.io/toolveto/toolveto`) + `.pre-commit-hooks.yaml` + `install.sh`
+> • Docker image (`ghcr.io/toolveto/toolveto`) + `.pre-commit-hooks.yaml` + `install.sh` + Homebrew
 
 **Post 6 (Links):**
 > Full reproducible CBOM benchmark (CycloneDX 1.6 + Markdown + runner script):
@@ -123,8 +127,8 @@ As teams connect autonomous AI agents to Stripe, GitHub, Cloudflare, Supabase, L
 
 Today we're releasing ToolVeto — an open-source CLI, runtime shield, and CycloneDX 1.6 Post-Quantum CBOM scanner designed to feel as simple as Trivy and Grype:
 
-• `toolveto check` — 50 deterministic reliability & security checks in CI (<90s, $0, zero LLM API keys, SARIF 2.1.0, `.toolvetoignore`, and zero-clone `npm:<package>` scanning)
-• `toolveto cbom` — Live TLS 1.3 (`X25519MLKEM768`) + OAuth JWKS probe and zero-secret IDE fleet sweep exporting standard CycloneDX 1.6 JSON
+• `toolveto check` — 50 Free deterministic checks across 22 invariant families in CI (<90s, $0, zero LLM API keys, SARIF 2.1.0, `.toolvetoignore`, and zero-clone `npm:`, `pypi:`, and `github:` scanning)
+• `toolveto cbom` — Live TLS 1.3 (`X25519MLKEM768`) + OAuth JWKS probe and zero-secret IDE fleet sweep exporting standard CycloneDX 1.6 JSON (CLI + GitHub Action)
 • `@toolveto/shield` / `toolveto wrap` — Sub-2ms runtime deduplication, loop breaking, and cursor pagination (free for internal production use under BUSL-1.1)
 
 To demonstrate `toolveto cbom` on real endpoints, we ran a non-destructive, zero-credential live probe across 14 official remote MCP servers:
