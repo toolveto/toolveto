@@ -71,10 +71,11 @@ export function createProgram(): Command {
       output.push(
         '',
         'Quickstart Examples:',
-        '  $ toolveto check                               # Scan current MCP repo (0 LLM keys, $0)',
-        '  $ toolveto cbom https://mcp.example.com        # Live TLS 1.3 ML-KEM-768 + OAuth JWKS CBOM',
-        '  $ toolveto cbom -o mcp-cbom.cdx.json           # Export CycloneDX 1.6 CBOM for local IDE fleet',
-        '  $ toolveto wrap --client cursor                # Protect local Cursor MCP servers with @toolveto/shield',
+        '  $ toolveto check                                                  # Scan current MCP repo ($0, 0 LLM keys)',
+        '  $ toolveto check npm:@modelcontextprotocol/server-filesystem      # Zero-clone static scan of any npm MCP server',
+        '  $ toolveto cbom https://mcp.example.com                           # Live TLS 1.3 ML-KEM-768 + OAuth JWKS CBOM',
+        '  $ toolveto cbom -o mcp-cbom.cdx.json                              # Export CycloneDX 1.6 CBOM for local IDE fleet',
+        '  $ toolveto wrap --client cursor                                   # Protect local Cursor MCP servers with @toolveto/shield',
         ''
       );
       return output.join('\n');
@@ -84,11 +85,12 @@ export function createProgram(): Command {
   program
     .command('check')
     .description('Run 46 deterministic MCP checks (+4 doctor = 50 Free checks across 22 invariant families; <90s, $0, zero LLM)')
-    .argument('[target]', 'Path to local MCP server directory, binary, or Streamable HTTP URL', '.')
+    .argument('[target]', 'Local MCP server directory, binary, Streamable HTTP URL, or npm:<package>[@version]', '.')
     .option('--with-llm', 'Enable Stage 4 LLM E_heal self-heal judge (requires API key)')
     .option('--allow-destructive', 'Authorize live stateful replay and concurrent burst mutations (D1)')
     .option('--allow-exec', 'Authorize spawning local server entrypoint scripts or binaries discovered inside target directory')
     .option('--ephemeral-mock', 'Zero-setup ephemeral mock evaluation on static manifests with SIMULATED runtime evidence')
+    .option('--registry-url <url>', 'Custom npm registry URL for zero-clone `npm:<package>` scanning')
     .option('--json', 'Output machine-readable JSON report')
     .option('-f, --format <format>', 'Output format: table, detailed, terminal, json, github-pr, or sarif', 'table')
     .option('--profile <profile>', 'Certification profile: default or nvidia-nim (GPU waste & KV-cache bomb gate)', 'default')
@@ -350,3 +352,4 @@ export * from './telemetry.js';
 export * from './stdio-proxy.js';
 export * from './discovery.js';
 export * from './commands/cbom.js';
+export * from './npm-scanner.js';

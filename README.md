@@ -29,13 +29,17 @@ ToolVeto gives you **3 zero-signup open-source commands**:
 
 ## Quickstart
 
-### 1. Scan Any MCP Repo (Zero Setup, `$0`, 0 LLM Keys)
+### 1. Scan Any MCP Repo or npm Package (Zero Setup, `$0`, 0 LLM Keys)
 
 ```bash
 # Scan the current MCP repository (defaults to `.`)
 npx toolveto@latest check
 
-# Or run via Docker with zero Node prerequisites
+# Zero-clone static scan of any published npm MCP server (never executes code)
+npx toolveto@latest check npm:@modelcontextprotocol/server-filesystem
+
+# Install locally via one-line installer or run via Docker (zero Node required)
+curl -sSfL https://toolveto.ai/install.sh | sh
 docker run --rm -v "$(pwd):/work" ghcr.io/toolveto/toolveto check
 
 # Show full inline remediation code diffs
@@ -80,14 +84,16 @@ Probe any live remote MCP URL without cloning a repository, or sweep local Curso
 
 ```bash
 # Probe a live remote HTTPS MCP endpoint for TLS 1.3 X25519MLKEM768 & OAuth JWKS
-npx toolveto@latest cbom https://mcp.example.com
+npx toolveto@latest cbom https://mcp.stripe.com
 
 # Pipe standard CycloneDX 1.6 JSON directly into Dependency-Track / CBOMkit / jq
-npx toolveto@latest cbom https://mcp.example.com --format cyclonedx | jq .
+npx toolveto@latest cbom https://mcp.stripe.com --format cyclonedx | jq .
 
 # Sweep local IDE configs + workspace and write CycloneDX 1.6 CBOM to disk
 npx toolveto@latest cbom . -o mcp-cbom.cdx.json --fail-on-plaintext --fail-on-hndl CRITICAL
 ```
+
+See our reproducible live probe across 14 official hosted remote MCP servers (**13/14 hybrid `X25519MLKEM768`**, **0/9 PQ OAuth JWKS**): [`benchmarks/public-mcp-cbom/STATE_OF_MCP_CRYPTO_CBOM_2026.md`](./benchmarks/public-mcp-cbom/STATE_OF_MCP_CRYPTO_CBOM_2026.md) (reproduce anytime via `node scripts/scan-public-mcp-cbom.mjs`).
 
 ---
 

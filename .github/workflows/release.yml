@@ -230,13 +230,50 @@ jobs:
           subject-digest: ${{ steps.cli_image.outputs.digest }}
           push-to-registry: true
 
-      - name: Upload Signed Tarballs, CycloneDX SBOM & SHA256SUMS to GitHub Release
+      - name: Generate Homebrew Formula (toolveto.rb)
+        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        run: |
+          PACK_DIR="${{ steps.pack.outputs.pack_dir }}"
+          CLI_VER="$(node -p "require('./packages/cli/package.json').version")"
+          CLI_TGZ="$(ls "$PACK_DIR"/toolveto-*.tgz | grep -v 'toolveto-gateway' | head -n 1)"
+          node scripts/gen-homebrew-formula.mjs \
+            --version "$CLI_VER" \
+            --tarball "$CLI_TGZ" \
+            --out "$PACK_DIR/toolveto.rb"
+          cat "$PACK_DIR/toolveto.rb"
+
+      - name: Upload Signed Tarballs, CycloneDX SBOM, Homebrew Formula & SHA256SUMS to GitHub Release
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           PACK_DIR="${{ steps.pack.outputs.pack_dir }}"
-          gh release upload "${{ github.ref_name }}" "$PACK_DIR"/*.tgz "$PACK_DIR/toolveto-sbom.cdx.json" "$PACK_DIR/SHA256SUMS.txt" --clobber
+          gh release upload "${{ github.ref_name }}" "$PACK_DIR"/*.tgz "$PACK_DIR/toolveto-sbom.cdx.json" "$PACK_DIR/toolveto.rb" "$PACK_DIR/SHA256SUMS.txt" --clobber
+
+      - name: Publish Homebrew Formula to toolveto/homebrew-tap (Optional)
+        if: github.event_name == 'release'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "${HOMEBREW_TAP_TOKEN:-}" ]; then
+            echo "⏭️ Skipping Homebrew tap publish (HOMEBREW_TAP_TOKEN secret not configured)."
+            exit 0
+          fi
+          PACK_DIR="${{ steps.pack.outputs.pack_dir }}"
+          CLI_VER="$(node -p "require('./packages/cli/package.json').version")"
+          TAP_DIR="$(mktemp -d)"
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/toolveto/homebrew-tap.git" "$TAP_DIR"
+          mkdir -p "$TAP_DIR/Formula"
+          cp "$PACK_DIR/toolveto.rb" "$TAP_DIR/Formula/toolveto.rb"
+          cd "$TAP_DIR"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/toolveto.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(homebrew): update toolveto formula to v${CLI_VER}"
+            git push origin HEAD
+          fi
+          rm -rf "$TAP_DIR"
 
       - name: Update Floating v2 and v1 GitHub Action Tags
         if: github.event_name == 'release'

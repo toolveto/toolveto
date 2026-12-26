@@ -123,14 +123,67 @@ function splitTopLevelArgs(body: string): string[] {
 
 function stripQuotes(expr: string): string | undefined {
   const trimmed = expr.trim();
+  if (!trimmed) return undefined;
   if (
     (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
     (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
     (trimmed.startsWith('`') && trimmed.endsWith('`'))
   ) {
-    return trimmed.slice(1, -1);
+    // Check if this is a single literal or a concatenation like `"a" + "b"`
+    let quote = trimmed[0]!;
+    let escaped = false;
+    let firstClose = -1;
+    for (let i = 1; i < trimmed.length; i++) {
+      const ch = trimmed[i]!;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === quote) {
+        firstClose = i;
+        break;
+      }
+    }
+    if (firstClose === trimmed.length - 1) {
+      return trimmed.slice(1, -1);
+    }
   }
-  return undefined;
+
+  // Handle pure string literal concatenations: "part 1" + "part 2"
+  const parts: string[] = [];
+  let i = 0;
+  while (i < trimmed.length) {
+    while (i < trimmed.length && /\s/.test(trimmed[i]!)) i++;
+    if (i >= trimmed.length) break;
+    const q = trimmed[i]!;
+    if (q !== '"' && q !== "'" && q !== '`') return undefined;
+    i++;
+    let buf = '';
+    let closed = false;
+    let esc = false;
+    while (i < trimmed.length) {
+      const ch = trimmed[i]!;
+      i++;
+      if (esc) {
+        buf += ch === 'n' ? '\n' : ch === 't' ? '\t' : ch;
+        esc = false;
+      } else if (ch === '\\') {
+        esc = true;
+      } else if (ch === q) {
+        closed = true;
+        break;
+      } else {
+        buf += ch;
+      }
+    }
+    if (!closed) return undefined;
+    parts.push(buf);
+    while (i < trimmed.length && /\s/.test(trimmed[i]!)) i++;
+    if (i >= trimmed.length) break;
+    if (trimmed[i] !== '+') return undefined;
+    i++;
+  }
+  return parts.length > 0 ? parts.join('') : undefined;
 }
 
 function extractTopLevelPairs(objBody: string): Map<string, string> {
@@ -924,7 +977,7 @@ export function extractSourceContextFromDir(targetPath: string): {
     }
     const visitedDirs = new Set<string>([realTargetRoot]);
 
-    const walk = (dir: string) => {
+    const walk = (dir: string, allowBuildDirs: boolean) => {
       if (sourceFiles.length >= MAX_SOURCE_FILES) return;
       let entries: fs.Dirent[];
       try {
@@ -934,7 +987,11 @@ export function extractSourceContextFromDir(targetPath: string): {
       }
       for (const entry of entries) {
         if (sourceFiles.length >= MAX_SOURCE_FILES) break;
-        if (IGNORED_DIRS.has(entry.name)) continue;
+        if (IGNORED_DIRS.has(entry.name)) {
+          if (!(allowBuildDirs && (entry.name === 'dist' || entry.name === 'build'))) {
+            continue;
+          }
+        }
         if (entry.isSymbolicLink()) continue;
         const full = path.join(dir, entry.name);
         let realFull: string;
@@ -949,13 +1006,17 @@ export function extractSourceContextFromDir(targetPath: string): {
         if (entry.isDirectory()) {
           if (visitedDirs.has(realFull)) continue;
           visitedDirs.add(realFull);
-          walk(full);
+          walk(full, allowBuildDirs);
         } else if (entry.isFile()) {
           collectFile(realFull, path.relative(targetPath, full));
         }
       }
     };
-    walk(targetPath);
+    walk(targetPath, false);
+    // Compiled/published npm packages ship only dist/ or build/ without src/
+    if (tools.length === 0 && sourceFiles.length === 0) {
+      walk(targetPath, true);
+    }
   }
 
   let hasStdio = false;

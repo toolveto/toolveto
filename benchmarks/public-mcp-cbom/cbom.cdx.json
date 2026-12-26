@@ -1,0 +1,1289 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:808d29d2-fbfc-4027-9cf4-9d4931086991",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-26T00:23:42.467Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "toolveto-discover",
+          "version": "0.3.0",
+          "vendor": "ToolVeto"
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "toolveto:hostHmac",
+        "value": "PUBLIC_MCP_CBOM_BENCHMARK"
+      },
+      {
+        "name": "toolveto:zeroSecretVerified",
+        "value": "true"
+      },
+      {
+        "name": "toolveto:standardsAlignment",
+        "value": "NIST-FIPS-203,NIST-FIPS-204,CISA-PQC-2026,CNSA-2.0"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-1-Stripe_MCP-transport",
+      "name": "https://mcp.stripe.com (TLSv1.3)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "TLSv1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384"
+            }
+          ]
+        },
+        "algorithmProperties": {
+          "primitive": "kem",
+          "curve": "X25519MLKEM768",
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Stripe MCP"
+        },
+        {
+          "name": "toolveto:ideClient",
+          "value": "public-mcp-index"
+        },
+        {
+          "name": "toolveto:transport",
+          "value": "https-remote"
+        },
+        {
+          "name": "toolveto:remoteOrigin",
+          "value": "https://mcp.stripe.com"
+        },
+        {
+          "name": "toolveto:dataSensitivity",
+          "value": "SENSITIVE"
+        },
+        {
+          "name": "toolveto:hndlPriority",
+          "value": "PQC_READY"
+        },
+        {
+          "name": "toolveto:pqcKemNegotiated",
+          "value": "true"
+        },
+        {
+          "name": "toolveto:shieldWrapped",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-1-Stripe_MCP-cert",
+      "name": "https://mcp.stripe.com X.509 Certificate (ECDSA (prime256v1)-256)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "*.stripe.com",
+          "issuerName": "DigiCert, Inc.",
+          "notValidAfter": "May  9 23:59:59 2027 GMT"
+        },
+        "algorithmProperties": {
+          "primitive": "signature",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Stripe MCP"
+        },
+        {
+          "name": "toolveto:certKeyAlgorithm",
+          "value": "ECDSA (prime256v1)"
+        },
+        {
+          "name": "toolveto:certKeyBits",
+          "value": "256"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-2-PayPal_MCP-transport",
+      "name": "https://mcp.paypal.com (TLSv1.3)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "TLSv1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384"
+            }
+          ]
+        },
+        "algorithmProperties": {
+          "primitive": "kem",
+          "curve": "X25519MLKEM768",
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "PayPal MCP"
+        },
+        {
+          "name": "toolveto:ideClient",
+          "value": "public-mcp-index"
+        },
+        {
+          "name": "toolveto:transport",
+          "value": "https-remote"
+        },
+        {
+          "name": "toolveto:remoteOrigin",
+          "value": "https://mcp.paypal.com"
+        },
+        {
+          "name": "toolveto:dataSensitivity",
+          "value": "SENSITIVE"
+        },
+        {
+          "name": "toolveto:hndlPriority",
+          "value": "MEDIUM"
+        },
+        {
+          "name": "toolveto:pqcKemNegotiated",
+          "value": "true"
+        },
+        {
+          "name": "toolveto:shieldWrapped",
+          "value": "false"
+        },
+        {
+          "name": "toolveto:oauthJwksAlgs",
+          "value": "RS256,ES256"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-2-PayPal_MCP-cert",
+      "name": "https://mcp.paypal.com X.509 Certificate (RSA-2048)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "mcp.paypal.com",
+          "issuerName": "DigiCert Inc",
+          "notValidAfter": "Apr 26 23:59:59 2027 GMT"
+        },
+        "algorithmProperties": {
+          "primitive": "signature",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "PayPal MCP"
+        },
+        {
+          "name": "toolveto:certKeyAlgorithm",
+          "value": "RSA"
+        },
+        {
+          "name": "toolveto:certKeyBits",
+          "value": "2048"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-3-GitHub_Official_MCP-transport",
+      "name": "https://api.githubcopilot.com (TLSv1.3)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "TLSv1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_128_GCM_SHA256"
+            }
+          ]
+        },
+        "algorithmProperties": {
+          "primitive": "kem",
+          "curve": "X25519",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "GitHub Official MCP"
+        },
+        {
+          "name": "toolveto:ideClient",
+          "value": "public-mcp-index"
+        },
+        {
+          "name": "toolveto:transport",
+          "value": "https-remote"
+        },
+        {
+          "name": "toolveto:remoteOrigin",
+          "value": "https://api.githubcopilot.com"
+        },
+        {
+          "name": "toolveto:dataSensitivity",
+          "value": "SENSITIVE"
+        },
+        {
+          "name": "toolveto:hndlPriority",
+          "value": "HIGH"
+        },
+        {
+          "name": "toolveto:pqcKemNegotiated",
+          "value": "false"
+        },
+        {
+          "name": "toolveto:shieldWrapped",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-3-GitHub_Official_MCP-cert",
+      "name": "https://api.githubcopilot.com X.509 Certificate (RSA-4096)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "*.githubcopilot.com",
+          "issuerName": "Sectigo Limited",
+          "notValidAfter": "Feb 23 23:59:59 2027 GMT"
+        },
+        "algorithmProperties": {
+          "primitive": "signature",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "GitHub Official MCP"
+        },
+        {
+          "name": "toolveto:certKeyAlgorithm",
+          "value": "RSA"
+        },
+        {
+          "name": "toolveto:certKeyBits",
+          "value": "4096"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-4-Cloudflare_API_MCP-transport",
+      "name": "https://mcp.cloudflare.com (TLSv1.3)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "TLSv1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384"
+            }
+          ]
+        },
+        "algorithmProperties": {
+          "primitive": "kem",
+          "curve": "X25519MLKEM768",
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Cloudflare API MCP"
+        },
+        {
+          "name": "toolveto:ideClient",
+          "value": "public-mcp-index"
+        },
+        {
+          "name": "toolveto:transport",
+          "value": "https-remote"
+        },
+        {
+          "name": "toolveto:remoteOrigin",
+          "value": "https://mcp.cloudflare.com"
+        },
+        {
+          "name": "toolveto:dataSensitivity",
+          "value": "STANDARD"
+        },
+        {
+          "name": "toolveto:hndlPriority",
+          "value": "MEDIUM"
+        },
+        {
+          "name": "toolveto:pqcKemNegotiated",
+          "value": "true"
+        },
+        {
+          "name": "toolveto:shieldWrapped",
+          "value": "false"
+        },
+        {
+          "name": "toolveto:oauthJwksAlgs",
+          "value": "RS256,ES256"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-4-Cloudflare_API_MCP-cert",
+      "name": "https://mcp.cloudflare.com X.509 Certificate (ECDSA (prime256v1)-256)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "mcp.cloudflare.com",
+          "issuerName": "Google Trust Services",
+          "notValidAfter": "Feb 23 20:01:01 2027 GMT"
+        },
+        "algorithmProperties": {
+          "primitive": "signature",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Cloudflare API MCP"
+        },
+        {
+          "name": "toolveto:certKeyAlgorithm",
+          "value": "ECDSA (prime256v1)"
+        },
+        {
+          "name": "toolveto:certKeyBits",
+          "value": "256"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-5-Supabase_MCP-transport",
+      "name": "https://mcp.supabase.com (TLSv1.3)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "TLSv1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384"
+            }
+          ]
+        },
+        "algorithmProperties": {
+          "primitive": "kem",
+          "curve": "X25519MLKEM768",
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Supabase MCP"
+        },
+        {
+          "name": "toolveto:ideClient",
+          "value": "public-mcp-index"
+        },
+        {
+          "name": "toolveto:transport",
+          "value": "https-remote"
+        },
+        {
+          "name": "toolveto:remoteOrigin",
+          "value": "https://mcp.supabase.com"
+        },
+        {
+          "name": "toolveto:dataSensitivity",
+          "value": "SENSITIVE"
+        },
+        {
+          "name": "toolveto:hndlPriority",
+          "value": "PQC_READY"
+        },
+        {
+          "name": "toolveto:pqcKemNegotiated",
+          "value": "true"
+        },
+        {
+          "name": "toolveto:shieldWrapped",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-5-Supabase_MCP-cert",
+      "name": "https://mcp.supabase.com X.509 Certificate (ECDSA (prime256v1)-256)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "supabase.com",
+          "issuerName": "Google Trust Services",
+          "notValidAfter": "Feb 19 12:24:57 2027 GMT"
+        },
+        "algorithmProperties": {
+          "primitive": "signature",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Supabase MCP"
+        },
+        {
+          "name": "toolveto:certKeyAlgorithm",
+          "value": "ECDSA (prime256v1)"
+        },
+        {
+          "name": "toolveto:certKeyBits",
+          "value": "256"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-6-Neon_Postgres_MCP-transport",
+      "name": "https://mcp.neon.tech (TLSv1.3)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "TLSv1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_128_GCM_SHA256"
+            }
+          ]
+        },
+        "algorithmProperties": {
+          "primitive": "kem",
+          "curve": "X25519MLKEM768",
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Neon Postgres MCP"
+        },
+        {
+          "name": "toolveto:ideClient",
+          "value": "public-mcp-index"
+        },
+        {
+          "name": "toolveto:transport",
+          "value": "https-remote"
+        },
+        {
+          "name": "toolveto:remoteOrigin",
+          "value": "https://mcp.neon.tech"
+        },
+        {
+          "name": "toolveto:dataSensitivity",
+          "value": "SENSITIVE"
+        },
+        {
+          "name": "toolveto:hndlPriority",
+          "value": "MEDIUM"
+        },
+        {
+          "name": "toolveto:pqcKemNegotiated",
+          "value": "true"
+        },
+        {
+          "name": "toolveto:shieldWrapped",
+          "value": "false"
+        },
+        {
+          "name": "toolveto:oauthJwksAlgs",
+          "value": "RS256,PS256,ES256,EdDSA"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-6-Neon_Postgres_MCP-cert",
+      "name": "https://mcp.neon.tech X.509 Certificate (RSA-2048)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "mcp.neon.tech",
+          "issuerName": "Let's Encrypt",
+          "notValidAfter": "Feb  1 22:08:45 2027 GMT"
+        },
+        "algorithmProperties": {
+          "primitive": "signature",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Neon Postgres MCP"
+        },
+        {
+          "name": "toolveto:certKeyAlgorithm",
+          "value": "RSA"
+        },
+        {
+          "name": "toolveto:certKeyBits",
+          "value": "2048"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-7-Vercel_MCP-transport",
+      "name": "https://mcp.vercel.com (TLSv1.3)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "TLSv1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_128_GCM_SHA256"
+            }
+          ]
+        },
+        "algorithmProperties": {
+          "primitive": "kem",
+          "curve": "X25519MLKEM768",
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Vercel MCP"
+        },
+        {
+          "name": "toolveto:ideClient",
+          "value": "public-mcp-index"
+        },
+        {
+          "name": "toolveto:transport",
+          "value": "https-remote"
+        },
+        {
+          "name": "toolveto:remoteOrigin",
+          "value": "https://mcp.vercel.com"
+        },
+        {
+          "name": "toolveto:dataSensitivity",
+          "value": "STANDARD"
+        },
+        {
+          "name": "toolveto:hndlPriority",
+          "value": "MEDIUM"
+        },
+        {
+          "name": "toolveto:pqcKemNegotiated",
+          "value": "true"
+        },
+        {
+          "name": "toolveto:shieldWrapped",
+          "value": "false"
+        },
+        {
+          "name": "toolveto:oauthJwksAlgs",
+          "value": "RS256,HS256,HS384,HS512,RS384,RS512,PS256,PS384,PS512,ES256,ES384,ES512,EdDSA"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-7-Vercel_MCP-cert",
+      "name": "https://mcp.vercel.com X.509 Certificate (RSA-2048)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "*.vercel.com",
+          "issuerName": "Let's Encrypt",
+          "notValidAfter": "Feb 25 03:47:19 2027 GMT"
+        },
+        "algorithmProperties": {
+          "primitive": "signature",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Vercel MCP"
+        },
+        {
+          "name": "toolveto:certKeyAlgorithm",
+          "value": "RSA"
+        },
+        {
+          "name": "toolveto:certKeyBits",
+          "value": "2048"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-8-Atlassian_MCP-transport",
+      "name": "https://mcp.atlassian.com (TLSv1.3)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "TLSv1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384"
+            }
+          ]
+        },
+        "algorithmProperties": {
+          "primitive": "kem",
+          "curve": "X25519MLKEM768",
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Atlassian MCP"
+        },
+        {
+          "name": "toolveto:ideClient",
+          "value": "public-mcp-index"
+        },
+        {
+          "name": "toolveto:transport",
+          "value": "https-remote"
+        },
+        {
+          "name": "toolveto:remoteOrigin",
+          "value": "https://mcp.atlassian.com"
+        },
+        {
+          "name": "toolveto:dataSensitivity",
+          "value": "STANDARD"
+        },
+        {
+          "name": "toolveto:hndlPriority",
+          "value": "PQC_READY"
+        },
+        {
+          "name": "toolveto:pqcKemNegotiated",
+          "value": "true"
+        },
+        {
+          "name": "toolveto:shieldWrapped",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-8-Atlassian_MCP-cert",
+      "name": "https://mcp.atlassian.com X.509 Certificate (ECDSA (secp384r1)-384)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "*.atlassian.com",
+          "issuerName": "Amazon",
+          "notValidAfter": "Jun 26 22:25:30 2027 GMT"
+        },
+        "algorithmProperties": {
+          "primitive": "signature",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Atlassian MCP"
+        },
+        {
+          "name": "toolveto:certKeyAlgorithm",
+          "value": "ECDSA (secp384r1)"
+        },
+        {
+          "name": "toolveto:certKeyBits",
+          "value": "384"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-9-Linear_MCP-transport",
+      "name": "https://mcp.linear.app (TLSv1.3)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "TLSv1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384"
+            }
+          ]
+        },
+        "algorithmProperties": {
+          "primitive": "kem",
+          "curve": "X25519MLKEM768",
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Linear MCP"
+        },
+        {
+          "name": "toolveto:ideClient",
+          "value": "public-mcp-index"
+        },
+        {
+          "name": "toolveto:transport",
+          "value": "https-remote"
+        },
+        {
+          "name": "toolveto:remoteOrigin",
+          "value": "https://mcp.linear.app"
+        },
+        {
+          "name": "toolveto:dataSensitivity",
+          "value": "SENSITIVE"
+        },
+        {
+          "name": "toolveto:hndlPriority",
+          "value": "MEDIUM"
+        },
+        {
+          "name": "toolveto:pqcKemNegotiated",
+          "value": "true"
+        },
+        {
+          "name": "toolveto:shieldWrapped",
+          "value": "false"
+        },
+        {
+          "name": "toolveto:oauthJwksAlgs",
+          "value": "RS256"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-9-Linear_MCP-cert",
+      "name": "https://mcp.linear.app X.509 Certificate (ECDSA (prime256v1)-256)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "linear.app",
+          "issuerName": "Let's Encrypt",
+          "notValidAfter": "Feb 11 14:02:55 2027 GMT"
+        },
+        "algorithmProperties": {
+          "primitive": "signature",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Linear MCP"
+        },
+        {
+          "name": "toolveto:certKeyAlgorithm",
+          "value": "ECDSA (prime256v1)"
+        },
+        {
+          "name": "toolveto:certKeyBits",
+          "value": "256"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-10-Notion_MCP-transport",
+      "name": "https://mcp.notion.com (TLSv1.3)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "TLSv1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384"
+            }
+          ]
+        },
+        "algorithmProperties": {
+          "primitive": "kem",
+          "curve": "X25519MLKEM768",
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Notion MCP"
+        },
+        {
+          "name": "toolveto:ideClient",
+          "value": "public-mcp-index"
+        },
+        {
+          "name": "toolveto:transport",
+          "value": "https-remote"
+        },
+        {
+          "name": "toolveto:remoteOrigin",
+          "value": "https://mcp.notion.com"
+        },
+        {
+          "name": "toolveto:dataSensitivity",
+          "value": "STANDARD"
+        },
+        {
+          "name": "toolveto:hndlPriority",
+          "value": "MEDIUM"
+        },
+        {
+          "name": "toolveto:pqcKemNegotiated",
+          "value": "true"
+        },
+        {
+          "name": "toolveto:shieldWrapped",
+          "value": "false"
+        },
+        {
+          "name": "toolveto:oauthJwksAlgs",
+          "value": "RS256,ES256"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-10-Notion_MCP-cert",
+      "name": "https://mcp.notion.com X.509 Certificate (ECDSA (prime256v1)-256)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "notion.com",
+          "issuerName": "Google Trust Services",
+          "notValidAfter": "Jan 31 04:07:52 2027 GMT"
+        },
+        "algorithmProperties": {
+          "primitive": "signature",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Notion MCP"
+        },
+        {
+          "name": "toolveto:certKeyAlgorithm",
+          "value": "ECDSA (prime256v1)"
+        },
+        {
+          "name": "toolveto:certKeyBits",
+          "value": "256"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-11-Sentry_MCP-transport",
+      "name": "https://mcp.sentry.dev (TLSv1.3)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "TLSv1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384"
+            }
+          ]
+        },
+        "algorithmProperties": {
+          "primitive": "kem",
+          "curve": "X25519MLKEM768",
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Sentry MCP"
+        },
+        {
+          "name": "toolveto:ideClient",
+          "value": "public-mcp-index"
+        },
+        {
+          "name": "toolveto:transport",
+          "value": "https-remote"
+        },
+        {
+          "name": "toolveto:remoteOrigin",
+          "value": "https://mcp.sentry.dev"
+        },
+        {
+          "name": "toolveto:dataSensitivity",
+          "value": "STANDARD"
+        },
+        {
+          "name": "toolveto:hndlPriority",
+          "value": "MEDIUM"
+        },
+        {
+          "name": "toolveto:pqcKemNegotiated",
+          "value": "true"
+        },
+        {
+          "name": "toolveto:shieldWrapped",
+          "value": "false"
+        },
+        {
+          "name": "toolveto:oauthJwksAlgs",
+          "value": "RS256,ES256"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-11-Sentry_MCP-cert",
+      "name": "https://mcp.sentry.dev X.509 Certificate (ECDSA (prime256v1)-256)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "mcp.sentry.dev",
+          "issuerName": "Let's Encrypt",
+          "notValidAfter": "Feb 16 12:36:53 2027 GMT"
+        },
+        "algorithmProperties": {
+          "primitive": "signature",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Sentry MCP"
+        },
+        {
+          "name": "toolveto:certKeyAlgorithm",
+          "value": "ECDSA (prime256v1)"
+        },
+        {
+          "name": "toolveto:certKeyBits",
+          "value": "256"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-12-PostHog_MCP-transport",
+      "name": "https://mcp.posthog.com (TLSv1.3)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "TLSv1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_256_GCM_SHA384"
+            }
+          ]
+        },
+        "algorithmProperties": {
+          "primitive": "kem",
+          "curve": "X25519MLKEM768",
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "PostHog MCP"
+        },
+        {
+          "name": "toolveto:ideClient",
+          "value": "public-mcp-index"
+        },
+        {
+          "name": "toolveto:transport",
+          "value": "https-remote"
+        },
+        {
+          "name": "toolveto:remoteOrigin",
+          "value": "https://mcp.posthog.com"
+        },
+        {
+          "name": "toolveto:dataSensitivity",
+          "value": "STANDARD"
+        },
+        {
+          "name": "toolveto:hndlPriority",
+          "value": "MEDIUM"
+        },
+        {
+          "name": "toolveto:pqcKemNegotiated",
+          "value": "true"
+        },
+        {
+          "name": "toolveto:shieldWrapped",
+          "value": "false"
+        },
+        {
+          "name": "toolveto:oauthJwksAlgs",
+          "value": "RS256"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-12-PostHog_MCP-cert",
+      "name": "https://mcp.posthog.com X.509 Certificate (ECDSA (prime256v1)-256)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "posthog.com",
+          "issuerName": "Google Trust Services",
+          "notValidAfter": "Jan 26 22:23:57 2027 GMT"
+        },
+        "algorithmProperties": {
+          "primitive": "signature",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "PostHog MCP"
+        },
+        {
+          "name": "toolveto:certKeyAlgorithm",
+          "value": "ECDSA (prime256v1)"
+        },
+        {
+          "name": "toolveto:certKeyBits",
+          "value": "256"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-13-Figma_MCP-transport",
+      "name": "https://mcp.figma.com (TLSv1.3)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "TLSv1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_128_GCM_SHA256"
+            }
+          ]
+        },
+        "algorithmProperties": {
+          "primitive": "kem",
+          "curve": "X25519MLKEM768",
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Figma MCP"
+        },
+        {
+          "name": "toolveto:ideClient",
+          "value": "public-mcp-index"
+        },
+        {
+          "name": "toolveto:transport",
+          "value": "https-remote"
+        },
+        {
+          "name": "toolveto:remoteOrigin",
+          "value": "https://mcp.figma.com"
+        },
+        {
+          "name": "toolveto:dataSensitivity",
+          "value": "STANDARD"
+        },
+        {
+          "name": "toolveto:hndlPriority",
+          "value": "MEDIUM"
+        },
+        {
+          "name": "toolveto:pqcKemNegotiated",
+          "value": "true"
+        },
+        {
+          "name": "toolveto:shieldWrapped",
+          "value": "false"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-13-Figma_MCP-cert",
+      "name": "https://mcp.figma.com X.509 Certificate (ECDSA (secp384r1)-384)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "*.figma.com",
+          "issuerName": "Amazon",
+          "notValidAfter": "Jun 20 18:51:01 2027 GMT"
+        },
+        "algorithmProperties": {
+          "primitive": "signature",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Figma MCP"
+        },
+        {
+          "name": "toolveto:certKeyAlgorithm",
+          "value": "ECDSA (secp384r1)"
+        },
+        {
+          "name": "toolveto:certKeyBits",
+          "value": "384"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-14-Hugging_Face_MCP-transport",
+      "name": "https://huggingface.co (TLSv1.3)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "TLSv1.3",
+          "cipherSuites": [
+            {
+              "name": "TLS_AES_128_GCM_SHA256"
+            }
+          ]
+        },
+        "algorithmProperties": {
+          "primitive": "kem",
+          "curve": "X25519MLKEM768",
+          "nistQuantumSecurityLevel": 3
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Hugging Face MCP"
+        },
+        {
+          "name": "toolveto:ideClient",
+          "value": "public-mcp-index"
+        },
+        {
+          "name": "toolveto:transport",
+          "value": "https-remote"
+        },
+        {
+          "name": "toolveto:remoteOrigin",
+          "value": "https://huggingface.co"
+        },
+        {
+          "name": "toolveto:dataSensitivity",
+          "value": "STANDARD"
+        },
+        {
+          "name": "toolveto:hndlPriority",
+          "value": "MEDIUM"
+        },
+        {
+          "name": "toolveto:pqcKemNegotiated",
+          "value": "true"
+        },
+        {
+          "name": "toolveto:shieldWrapped",
+          "value": "false"
+        },
+        {
+          "name": "toolveto:oauthJwksAlgs",
+          "value": "RS256,RSA"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "mcp-14-Hugging_Face_MCP-cert",
+      "name": "https://huggingface.co X.509 Certificate (RSA-2048)",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "huggingface.co",
+          "issuerName": "Amazon",
+          "notValidAfter": "Feb 27 23:59:59 2027 GMT"
+        },
+        "algorithmProperties": {
+          "primitive": "signature",
+          "nistQuantumSecurityLevel": 0
+        }
+      },
+      "properties": [
+        {
+          "name": "toolveto:mcpServer",
+          "value": "Hugging Face MCP"
+        },
+        {
+          "name": "toolveto:certKeyAlgorithm",
+          "value": "RSA"
+        },
+        {
+          "name": "toolveto:certKeyBits",
+          "value": "2048"
+        }
+      ]
+    }
+  ]
+}

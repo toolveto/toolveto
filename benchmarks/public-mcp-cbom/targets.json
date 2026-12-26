@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "toolveto-public-mcp-cbom-targets/v1",
+  "description": "Curated list of official, publicly documented remote MCP endpoints for non-destructive TLS 1.3 Post-Quantum KEM (X25519MLKEM768) & OAuth JWKS CBOM benchmarking.",
+  "targets": [
+    { "name": "Stripe MCP", "provider": "Stripe", "category": "Payments", "url": "https://mcp.stripe.com" },
+    { "name": "PayPal MCP", "provider": "PayPal", "category": "Payments", "url": "https://mcp.paypal.com/mcp" },
+    { "name": "GitHub Official MCP", "provider": "GitHub", "category": "Source Code", "url": "https://api.githubcopilot.com/mcp/" },
+    { "name": "Cloudflare API MCP", "provider": "Cloudflare", "category": "Infrastructure", "url": "https://mcp.cloudflare.com/mcp" },
+    { "name": "Supabase MCP", "provider": "Supabase", "category": "Database", "url": "https://mcp.supabase.com/mcp" },
+    { "name": "Neon Postgres MCP", "provider": "Neon", "category": "Database", "url": "https://mcp.neon.tech/mcp" },
+    { "name": "Vercel MCP", "provider": "Vercel", "category": "Infrastructure", "url": "https://mcp.vercel.com" },
+    { "name": "Atlassian MCP", "provider": "Atlassian", "category": "Collaboration", "url": "https://mcp.atlassian.com/v2/mcp" },
+    { "name": "Linear MCP", "provider": "Linear", "category": "Issue Tracking", "url": "https://mcp.linear.app/mcp" },
+    { "name": "Notion MCP", "provider": "Notion", "category": "Knowledge Base", "url": "https://mcp.notion.com/mcp" },
+    { "name": "Sentry MCP", "provider": "Sentry", "category": "Observability", "url": "https://mcp.sentry.dev/mcp" },
+    { "name": "PostHog MCP", "provider": "PostHog", "category": "Analytics", "url": "https://mcp.posthog.com/mcp" },
+    { "name": "Figma MCP", "provider": "Figma", "category": "Design", "url": "https://mcp.figma.com/mcp" },
+    { "name": "Hugging Face MCP", "provider": "Hugging Face", "category": "AI Hub", "url": "https://huggingface.co/mcp" }
+  ]
+}

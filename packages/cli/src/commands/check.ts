@@ -43,6 +43,7 @@ export interface CheckCommandOptions {
   noIgnore?: boolean;
   ignore?: boolean;
   quiet?: boolean;
+  registryUrl?: string;
 }
 
 export interface NvidiaNimCertificationReport {
@@ -481,7 +482,7 @@ export async function checkCommand(
   let tools: McpToolDefinition[] = [];
   let client: McpClient | null = null;
   const cleanTarget = (targetPath || '.').replace(/^stdio:\/\//i, '');
-  const targetDisplay = cleanTarget || '.';
+  let targetDisplay = cleanTarget || '.';
 
   try {
     const discovered = await discoverToolsFromTarget(targetPath || '.', {
@@ -490,9 +491,13 @@ export async function checkCommand(
       demo: options.demo,
       keepClientOpen: true,
       demoFallbackTools: DEMO_CHECK_TOOLS,
+      registryUrl: options.registryUrl,
     });
     tools = discovered.tools;
     client = discovered.client;
+    if (discovered.resolvedTargetDisplay) {
+      targetDisplay = discovered.resolvedTargetDisplay;
+    }
 
     if (tools.length === 0) {
       console.error(`\n❌ Error: No tools discovered at ${targetDisplay}.`);
@@ -508,7 +513,8 @@ export async function checkCommand(
     }
 
     const checkStartMs = Date.now();
-    const localTargetDir = cleanTarget && !cleanTarget.startsWith('http') ? cleanTarget : '.';
+    const localTargetDir =
+      cleanTarget && !cleanTarget.startsWith('http') && !/^npm:/i.test(cleanTarget) ? cleanTarget : '.';
     const ignoreFile = options.ignoreFile || options.ignorefile;
     const noIgnore = options.noIgnore === true || options.ignore === false;
     const summary =

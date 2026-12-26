@@ -1,164 +1,140 @@
-# ToolVeto — Official Launch Kit & Distribution Assets
+# ToolVeto — Launch Kit & Distribution Assets
 
-> **Schedule:** Tuesday 9:00 AM PT  
-> **Campaign Anchor:** "State of MCP Server Reliability — 2026"  
-> **Repository:** https://github.com/toolveto/toolveto  
-> **Live Report:** https://toolveto.ai/state-of-mcp-2026  
+> **Repository:** https://github.com/toolveto/toolveto
+> **Website:** https://toolveto.ai
+> **Live Reproducible CBOM Benchmark:** [`benchmarks/public-mcp-cbom/STATE_OF_MCP_CRYPTO_CBOM_2026.md`](./benchmarks/public-mcp-cbom/STATE_OF_MCP_CRYPTO_CBOM_2026.md)
+> **Reproduce Live in 4 Seconds:** `node scripts/scan-public-mcp-cbom.mjs`
 
 ---
 
 ## 1. Hacker News — Show HN Submission
 
-**Title:**  
-`Show HN: We chaos-tested 10 popular MCP servers for production safety (all 10 failed)`
+**Title Option A (Tool-First):**
+`Show HN: ToolVeto – Open-source MCP reliability gate, runtime shield, and CycloneDX 1.6 PQC CBOM`
 
-**URL:**  
-`https://toolveto.ai/state-of-mcp-2026` (or text post with link)
+**Title Option B (Live Empirical Data Hook):**
+`Show HN: We probed 14 official remote MCP servers for Post-Quantum TLS and OAuth JWKS (CycloneDX CBOM)`
 
-**Post Body (if text post):**
+**URL:**
+`https://github.com/toolveto/toolveto`
+
+**First Comment / Text Body:**
 ```text
-Hey HN,
+Hi HN,
 
-Over the past two weeks, we ran 10 of the most popular open-source Model Context Protocol (MCP) servers (including Stripe, GitHub, Neon, Supabase, Cloudflare, Linear, and Slack) through a deterministic chaos testing suite called ToolVeto.
+We built ToolVeto — an open-source CLI and runtime shield for Model Context Protocol (MCP) servers designed around Trivy/Grype ergonomics (zero signup, zero LLM API keys, compact table output, `.toolvetoignore`, SARIF 2.1.0, and CycloneDX 1.6 CBOM).
 
-The result: All 10 failed at least one critical production invariant.
-Average score: 70.8/100 (Failed tier across all 10 due to fatal safety vetoes; 10/10 blocked on CI merge gate).
+Why we built it:
+Most MCP tooling focuses either on prompt/description security scanners or LLM-in-the-loop evals. In practice, teams shipping or consuming MCP servers hit three concrete engineering gaps:
 
-Why this happens:
-REST APIs were designed assuming well-behaved human-engineered clients. LLM agents (Claude 4.6 Sonnet, GPT-5, Gemini 2.5 Pro) are not well-behaved. They retry failed calls aggressively, hallucinate parameter types, loop 47 times on opaque 500 errors, and dump 50k tokens into context.
+1. Server reliability under chaotic agent callers (`toolveto check`):
+   Agents retry timed-out mutations, spiral on opaque 500s, and flood context windows with unbounded list responses. `toolveto check` runs 50 deterministic checks locally or in CI (<90s, $0, zero LLM calls) — including live concurrent bursts, mid-response TCP socket-cut crash-commit replays, and zero-clone scanning of published npm MCP servers (`npx toolveto@latest check npm:@modelcontextprotocol/server-filesystem`).
 
-Note on Methodology:
-To avoid executing destructive mutations against live third-party SaaS APIs, our public 10-repo benchmark runs deterministic Stages 1 & 2 static contract verification (`STATIC-ONLY`), while live dynamic Stages 3 & 4 behavioral probes (`TC-IDEMP-002` burst replay, `TC-ERR-001` malformed-argument recovery, `TC-CTX-002` payload truncation) run against live local/staging MCP servers via `npx toolveto check --allow-exec`.
+2. Runtime protection for third-party servers you can't patch (`@toolveto/shield` / `toolveto wrap`):
+   Drop-in middleware / proxy for atomic SHA-256 payload deduplication, sliding-window loop breaking, and cursor virtualization (auto-paginating oversized responses) in <2ms.
 
-The 3 most critical failure patterns we found:
-1. The Double-Charge (TC-IDEMP-002): Financial & mutation tools (like Stripe and Neon) omit idempotency keys. When an agent network request times out, it replays the call, creating duplicate charges or duplicate rows.
-2. The 47x Retry Spiral (TC-ERR-001): When an agent passes an invalid date like "tomorrow morning", servers return raw 500 stack traces or generic "invalid input" without citing the exact parameter or expected ISO-8601 format, causing the agent to loop endlessly.
-3. The Context Bomb (TC-CTX-001): Unbounded collection queries (like list_invoices or list_issues) lack limit and cursor pagination, dumping raw database dumps that blow through token budgets.
+3. Live Post-Quantum CBOM for MCP endpoints (`toolveto cbom`):
+   Probes live remote MCP endpoints for TLS 1.3 hybrid PQC key exchange (`X25519MLKEM768`) + OAuth `.well-known` JWKS signing algorithms (or sweeps local Cursor/Claude/VS Code/Windsurf configs zero-secret) and exports standard CycloneDX 1.6 JSON.
 
-Rather than just criticizing, our North Star is: "A number without a fix is useless."
-We've opened 10 draft PRs with copy-paste 3-line AST fixes across Zod, Python FastMCP, and Go.
+Live empirical snapshot across 14 official hosted remote MCP servers (Stripe, PayPal, GitHub, Cloudflare, Supabase, Neon, Vercel, Atlassian, Linear, Notion, Sentry, PostHog, Figma, Hugging Face — non-destructive TLS ClientHello + `.well-known` probe, zero credentials):
+- 13/14 (93%) already negotiate hybrid post-quantum TLS 1.3 (`X25519MLKEM768`)
+- 1/14 (`https://api.githubcopilot.com`) still negotiates classical-only `X25519` (`RSA-4096`)
+- 0/9 (0%) of discovered OAuth JWKS endpoints advertise Post-Quantum JWT signing (`ML-DSA` / FIPS 204); all remain classical (`RS256` / `ES256` / `HS256`)
 
-ToolVeto is open-source (MIT core):
-- Run in CI (<90s, $0.00, zero LLM calls): `npx toolveto@latest check .`
-- Auto-remediate on disk: `npx toolveto@latest fix --apply`
-- Runtime airbag middleware: `@toolveto/shield`
+You can verify any row yourself in 2 seconds with zero signup:
+  npx toolveto@latest cbom https://mcp.stripe.com
+  npx toolveto@latest cbom https://api.githubcopilot.com
+  npx toolveto@latest check npm:@modelcontextprotocol/server-filesystem
 
-Full benchmark report + PR links: https://toolveto.ai/state-of-mcp-2026
-GitHub: https://github.com/toolveto/toolveto
+Licensing transparency:
+- `@toolveto/core` and `toolveto` CLI (including CBOM, SARIF, `.toolvetoignore`, and GitHub Action): MIT
+- `@toolveto/shield` and `toolveto-gateway`: BUSL-1.1 (free for internal production use; converts to Apache-2.0 after 4 years)
 
-Would love your feedback on our scoring rubric and chaos invariants!
+Full live CBOM report & dataset: https://github.com/toolveto/toolveto/blob/main/benchmarks/public-mcp-cbom/STATE_OF_MCP_CRYPTO_CBOM_2026.md
+
+Would love honest feedback on our CLI ergonomics, `.toolvetoignore` rules, and which MCP checks or CBOM fields are most useful (or too noisy) on your real servers.
 ```
 
 ---
 
-## 2. Twitter / X Viral Launch Thread (10 Tweets)
+## 2. X / Twitter Launch Thread (6 Posts)
 
-**Tweet 1 (Hook):**
-> We ran 10 of the most popular Model Context Protocol (MCP) servers through a deterministic chaos test.
-> 
-> All 10 failed.
-> Average score: 70.8/100 (10/10 Failed tier & blocked on default merge gate).
-> 
-> Here’s why agents break your APIs—and the 3-line diffs to fix them 🧵👇
-> [Image: STATE_OF_MCP_2026 Scorecard Wall]
+**Post 1 (Hook + Reproducible Data):**
+> We probed 14 official hosted MCP servers (Stripe, GitHub, Cloudflare, Supabase, Neon, Linear, Notion, Sentry, Vercel, Atlassian, PayPal, Figma, PostHog, Hugging Face) for Post-Quantum TLS & OAuth JWKS.
+>
+> • 13/14 (93%) already negotiate hybrid TLS 1.3 (`X25519MLKEM768`)
+> • GitHub MCP (`api.githubcopilot.com`) is still classical-only `X25519`
+> • 0/9 OAuth JWKS endpoints support Post-Quantum JWT signing (`ML-DSA`)
+>
+> Verify any row in 2 seconds 👇🧵
 
-**Tweet 2 (The Core Problem):**
-> REST APIs assumed a well-behaved client.
-> LLM agents are drunk toddlers with credit cards.
-> 
-> They retry failed calls, hallucinate types, loop 47× under uncertainty, and dump 50k tokens into your context window.
+**Post 2 (1-Command Verification):**
+> No signup. No LLM API keys. No cloning repos.
+>
+> Probe any live MCP server's cryptography and export a standard CycloneDX 1.6 CBOM:
+> `npx toolveto@latest cbom https://mcp.stripe.com -o cbom.cdx.json`
+>
+> Or sweep local Cursor / Claude Desktop / VS Code configs zero-secret:
+> `npx toolveto@latest cbom .`
 
-**Tweet 3 (Finding 1 — Double Charges):**
-> 💥 Wreck #1: The Double-Charge.
-> 
-> In our concurrent burst tests, mutation tools lacking idempotency keys created duplicate records on 100% of retries.
-> If an agent times out on a payment or DB write, it re-executes.
-> Average financial loss: $340 per unhandled incident.
+**Post 3 (Zero-Clone Reliability Testing):**
+> Beyond cryptography, agents break MCP servers in ways unit tests miss:
+> • Retrying timed-out mutations without idempotency keys (duplicate charges/writes)
+> • Looping on opaque 500 stack traces
+> • Dumping unbounded lists into the context window
+>
+> Scan any local repo or published npm MCP server in seconds ($0, 0 LLM calls):
+> `npx toolveto@latest check npm:@modelcontextprotocol/server-filesystem`
 
-**Tweet 4 (Finding 2 — The 47x Loop):**
-> 🔁 Wreck #2: The 47× Retry Spiral.
-> 
-> Agent sends `date: "tomorrow morning"`.
-> Server returns: `500 Internal Server Error`.
-> The LLM doesn’t know what broke, so it guesses. And guesses again. 47 times.
-> Fix: Errors MUST cite the parameter name and expected format.
+**Post 4 (Runtime Shield):**
+> Can't patch a third-party MCP server?
+>
+> Wrap your local IDE servers in 1 command:
+> `npx toolveto@latest wrap --client cursor`
+>
+> Or drop `@toolveto/shield` in front of your server for <2ms atomic deduplication, sliding-window loop breaking, and automatic response pagination (free for internal production under BUSL-1.1).
 
-**Tweet 5 (Finding 3 — Context Bombs):**
-> 💣 Wreck #3: Context Bombs.
-> 
-> 9 out of 10 list tools omitted `limit` and `cursor` pagination parameters.
-> One query dumped 57,000 tokens into the prompt, obliterating reasoning ability and burning API budget on a single turn.
+**Post 5 (Trivy/Grype Ergonomics):**
+> Built to drop straight into pipelines you already use:
+> • 3-line zero-secret GitHub Action (`- uses: toolveto/toolveto@v1`) → native GitHub Code Scanning SARIF 2.1.0
+> • Trivy-style `.toolvetoignore` with `exp:YYYY-MM-DD` expiry dates
+> • Docker image (`ghcr.io/toolveto/toolveto`) + `.pre-commit-hooks.yaml` + `install.sh`
 
-**Tweet 6 (The Dogfood Targets):**
-> We didn't test toys. We audited:
-> • @anthropic SQLite Server (Score: 80)
-> • @modelcontextprotocol servers (Score: 79)
-> • @atlassian Confluence (Score: 75)
-> • @linear MCP (Score: 75)
-> • @github Official MCP (Score: 74)
-> • @SlackHQ MCP (Score: 72)
-> • @cloudflare MCP (Score: 64)
-> • @neondatabase MCP (Score: 63)
-> • @stripe Agent Toolkit (Score: 63)
-> • @supabase MCP (Score: 63)
-
-**Tweet 7 (The Potency Rule):**
-> Our rule: A number without a fix is useless.
-> 
-> We opened 10 draft PRs across these repos with copy-paste 3-line fixes.
-> Check out the exact PR patches here:
-> https://github.com/toolveto/toolveto/tree/main/benchmarks/dogfood/prs
-
-**Tweet 8 (Meet ToolVeto):**
-> Introducing ToolVeto:
-> 
-> 1. `npx toolveto check .` — Free CLI gate (<90s, $0, zero LLM calls)
-> 2. `npx toolveto fix --apply` — Auto-patches your schema on disk
-> 3. `@toolveto/shield` — Runtime airbag middleware with Redis sliding-window loop breaking (<0.07ms overhead)
-
-**Tweet 9 (Live Interactive Crash Lab):**
-> You can test your own server right now in the browser:
-> Paste your `tools/list` schema and see instant invariant checks.
-> 
-> Try the Crash Lab: https://toolveto.ai
-
-**Tweet 10 (Call to Action):**
-> Read the full 4,000-word State of MCP Reliability 2026 report:
-> 🔗 https://toolveto.ai/state-of-mcp-2026
-> 
-> Star the repo on GitHub:
+**Post 6 (Links):**
+> Full reproducible CBOM benchmark (CycloneDX 1.6 + Markdown + runner script):
+> 🔗 https://github.com/toolveto/toolveto/blob/main/benchmarks/public-mcp-cbom/STATE_OF_MCP_CRYPTO_CBOM_2026.md
+>
+> Open-source repo (MIT CLI & Core):
 > ⭐️ https://github.com/toolveto/toolveto
-> 
-> Add it to your CI: `uses: toolveto/toolveto@v1`
 
 ---
 
-## 3. LinkedIn Long-Form Post (CISO / VP Eng Audience)
+## 3. LinkedIn Post (Platform Eng / AppSec / CISO Audience)
 
 **Headline:**  
-`Why AI Agents Are Breaking Traditional API Contracts (And How to Protect Production)`
+`Probing 14 Official Remote MCP Servers for Post-Quantum TLS & OAuth Readiness (Plus Open-Source MCP Reliability Testing)`
 
 **Post:**
 ```text
-The Model Context Protocol (MCP) has rapidly become the universal abstraction layer connecting frontier LLMs (Claude 4.6, GPT-5, Gemini 2.5) to internal enterprise tools, databases, and payment gateways.
+As teams connect autonomous AI agents to Stripe, GitHub, Cloudflare, Supabase, Linear, Notion, and internal databases via the Model Context Protocol (MCP), two blind spots show up quickly:
 
-However, traditional API quality assurance (unit tests, OpenAPI schema validation, 200 OK checks) does not test for agentic behavioral failure modes.
+1. Reliability: Agents retry timed-out mutations, spiral on opaque 500s, and flood context windows with unbounded queries.
+2. Cryptographic visibility: Security teams rarely have an inventory of which MCP servers developers are running locally, or what TLS / OAuth cryptography those remote endpoints negotiate.
 
-Over the past month, our team evaluated 10 prominent open-source MCP servers used across enterprise environments. Every single server failed at least one critical production invariant:
+Today we're releasing ToolVeto — an open-source CLI, runtime shield, and CycloneDX 1.6 Post-Quantum CBOM scanner designed to feel as simple as Trivy and Grype:
 
-1. Absence of Idempotency Guarantees: Mutation endpoints that lack explicit UUID idempotency keys risk duplicate financial settlements during agent timeout retries.
-2. Inadequate Error Ergonomics: Opaque 500 errors trigger recursive retry loops, exhausting reasoning budgets.
-3. Memory Boundary Violations: Unbounded queries dump raw database tables directly into model context windows.
+• `toolveto check` — 50 deterministic reliability & security checks in CI (<90s, $0, zero LLM API keys, SARIF 2.1.0, `.toolvetoignore`, and zero-clone `npm:<package>` scanning)
+• `toolveto cbom` — Live TLS 1.3 (`X25519MLKEM768`) + OAuth JWKS probe and zero-secret IDE fleet sweep exporting standard CycloneDX 1.6 JSON
+• `@toolveto/shield` / `toolveto wrap` — Sub-2ms runtime deduplication, loop breaking, and cursor pagination (free for internal production use under BUSL-1.1)
 
-To address this, we are open-sourcing ToolVeto: a deterministic, zero-cost CI gate and runtime protection framework mapped to AIUC-1 and OWASP Agentic Top 10 standards.
+To demonstrate `toolveto cbom` on real endpoints, we ran a non-destructive, zero-credential live probe across 14 official remote MCP servers:
+• 13/14 (93%) already negotiate hybrid post-quantum TLS 1.3 (`X25519MLKEM768`)
+• 1/14 (`api.githubcopilot.com`) still negotiates classical-only `X25519`
+• 0/9 discovered OAuth `.well-known` JWKS endpoints advertise Post-Quantum JWT signing (`ML-DSA` / FIPS 204)
 
-Key Highlights:
-• Runs in < 90 seconds in CI with zero external LLM API dependencies
-• Generates JWS-signed compliance evidence packets for internal security audits
-• Ships with @toolveto/shield: an in-process and gateway airbag with sub-millisecond overhead
+Every row is reproducible locally in 2 seconds with `npx toolveto@latest cbom <url>` or `node scripts/scan-public-mcp-cbom.mjs`.
 
-Read our complete 2026 benchmark report and inspect the remediation diffs:
-https://toolveto.ai/state-of-mcp-2026
+Repo & full CBOM dataset: https://github.com/toolveto/toolveto
 
-#Cybersecurity #GenerativeAI #ModelContextProtocol #AppSec #DevSecOps
+#ModelContextProtocol #AppSec #CBOM #PostQuantum #DevSecOps #AIAgents
 ```
