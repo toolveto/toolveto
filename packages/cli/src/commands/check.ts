@@ -10,6 +10,7 @@ import {
   SuiteSummary,
 } from '@toolveto/core';
 import {
+  CLI_VERSION,
   runPlgTelemetryAndUpdateCheck,
   isTelemetryDryRun,
   resolveCloudCredentials,
@@ -696,7 +697,7 @@ export async function checkCommand(
               driver: {
                 name: 'ToolVeto',
                 informationUri: 'https://toolveto.ai',
-                version: '0.2.0',
+                version: CLI_VERSION,
                 rules: Array.from(new Map(summary.results.map((r) => [r.checkId, r])).values()).map((r) => ({
                   id: r.checkId,
                   name: `${r.dimension}-${r.checkId}`,

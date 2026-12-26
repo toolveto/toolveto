@@ -14,6 +14,7 @@ import { wrapCommand } from './commands/wrap.js';
 import { doctorCommand } from './commands/doctor.js';
 import { discoverCommand } from './commands/discover.js';
 import { initCommand } from './commands/init.js';
+import { CLI_VERSION } from './telemetry.js';
 
 const CORE_COMMAND_NAMES = new Set(['check', 'cbom', 'wrap', 'discover', 'fix', 'init']);
 
@@ -24,7 +25,7 @@ export function createProgram(): Command {
     .name('toolveto')
     .description('Open-source MCP reliability gate, runtime shield & CycloneDX 1.6 Post-Quantum CBOM scanner')
     .enablePositionalOptions()
-    .version('0.2.0');
+    .version(CLI_VERSION);
 
   program.configureHelp({
     formatHelp(cmd, helper) {

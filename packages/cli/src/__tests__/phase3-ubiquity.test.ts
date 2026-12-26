@@ -403,4 +403,56 @@ describe('Phase 3 Ubiquity: Zero-Clone pypi:/github: Scanning, Action CBOM Mode,
     assert.ok(pulseWf.includes('scripts/scan-public-mcp-cbom.mjs'));
     assert.ok(pulseWf.includes('chore/cbom-pulse-auto'));
   });
+
+  it('extracts modular TS/JS registerTool(name, config) with local Zod bindings, keeps CLI_VERSION synced with package.json, and emits actionable GitHub auth/rate-limit errors', async () => {
+    const { parseTypeScriptSourceForTools } = await import('../static-extractors.js');
+    const { CLI_VERSION } = await import('../telemetry.js');
+
+    // 1. CLI_VERSION matches packages/cli/package.json dynamically
+    const root = findRepoRoot(__dirname);
+    const cliPkg = JSON.parse(fs.readFileSync(path.join(root, 'packages/cli/package.json'), 'utf8'));
+    assert.equal(CLI_VERSION, cliPkg.version);
+
+    // 2. Modular registerTool(name, config, handler) extraction (e.g. @modelcontextprotocol/server-everything)
+    const regCall = ['server', 'registerTool'].join('.');
+    const modularSource = [
+      'import { z } from "zod";',
+      'export const EchoSchema = z.object({',
+      '  message: z.string().describe("Message to echo"),',
+      '}).strict();',
+      'const name = "echo";',
+      'const config = {',
+      '  title: "Echo Tool",',
+      '  description: "Echoes back the input string safely",',
+      '  inputSchema: EchoSchema,',
+      '  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },',
+      '};',
+      `export const registerEchoTool = (server) => { ${regCall}(name, config, async () => ({ content: [] })); };`,
+    ].join('\n');
+
+    const extracted = parseTypeScriptSourceForTools(modularSource, 'dist/tools/echo.js', 'javascript');
+    assert.equal(extracted.length, 1);
+    assert.equal(extracted[0]?.name, 'echo');
+    assert.equal(extracted[0]?.description, 'Echoes back the input string safely');
+    assert.equal(extracted[0]?.annotations?.readOnlyHint, true);
+    assert.equal((extracted[0]?.inputSchema as any)?.additionalProperties, false);
+    assert.ok((extracted[0]?.inputSchema as any)?.properties?.message);
+
+    // 3. Actionable error when GitHub API returns HTTP 403 rate limit
+    const rateLimitServer = http.createServer((_req, res) => {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+    });
+    await new Promise<void>((resolve) => rateLimitServer.listen(0, '127.0.0.1', () => resolve()));
+    const addr = rateLimitServer.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    try {
+      await assert.rejects(
+        () => fetchAndExtractGithubRepo('github:acme/private-mcp', { githubApiUrl: `http://127.0.0.1:${port}` }),
+        /set GITHUB_TOKEN/i
+      );
+    } finally {
+      await new Promise<void>((resolve) => rateLimitServer.close(() => resolve()));
+    }
+  });
 });

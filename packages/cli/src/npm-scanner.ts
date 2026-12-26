@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
+import { CLI_VERSION } from './telemetry.js';
 
 export interface ParsedNpmSpec {
   name: string;
@@ -249,16 +250,28 @@ export function extractTarGzSafely(
   return filesExtracted;
 }
 
-async function fetchBoundedBuffer(url: string, timeoutMs: number, maxBytes: number): Promise<Buffer> {
+async function fetchBoundedBuffer(
+  url: string,
+  timeoutMs: number,
+  maxBytes: number,
+  allowHttpLoopback: boolean
+): Promise<Buffer> {
   const res = await fetch(url, {
     headers: {
-      'User-Agent': 'toolveto-cli/0.2.0',
+      'User-Agent': `toolveto-cli/${CLI_VERSION}`,
       Accept: 'application/octet-stream, application/json',
     },
+    redirect: 'follow',
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} fetching ${url}`);
+  }
+  const finalUrl = res.url || url;
+  const parsedFinal = new URL(finalUrl);
+  const finalIsLoopback = parsedFinal.protocol === 'http:' && isLoopbackHost(parsedFinal.hostname);
+  if (parsedFinal.protocol !== 'https:' && !(allowHttpLoopback && finalIsLoopback)) {
+    throw new Error(`Refusing insecure redirect target '${finalUrl}'`);
   }
   const declaredLen = Number(res.headers.get('content-length') || 0);
   if (declaredLen > maxBytes) {
@@ -330,7 +343,7 @@ export async function fetchAndExtractNpmPackage(
 
   let versionMeta: any = null;
   const directRes = await fetch(versionMetaUrl, {
-    headers: { 'User-Agent': 'toolveto-cli/0.2.0', Accept: 'application/json' },
+    headers: { 'User-Agent': `toolveto-cli/${CLI_VERSION}`, Accept: 'application/json' },
     signal: AbortSignal.timeout(timeoutMs),
   });
 
@@ -339,7 +352,7 @@ export async function fetchAndExtractNpmPackage(
   } else {
     // Fallback to full packument (some private registries don't support /:pkg/:tag directly)
     const packRes = await fetch(`${rawRegistry}/${encodedPkg}`, {
-      headers: { 'User-Agent': 'toolveto-cli/0.2.0', Accept: 'application/json' },
+      headers: { 'User-Agent': `toolveto-cli/${CLI_VERSION}`, Accept: 'application/json' },
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!packRes.ok) {
@@ -361,7 +374,7 @@ export async function fetchAndExtractNpmPackage(
     throw new Error(`Refusing insecure tarball URL '${tarballUrl}'`);
   }
 
-  const tgzBuf = await fetchBoundedBuffer(tarballUrl, timeoutMs, MAX_TARBALL_BYTES);
+  const tgzBuf = await fetchBoundedBuffer(tarballUrl, timeoutMs, MAX_TARBALL_BYTES, allowHttpLoopback);
   verifyTarballIntegrity(tgzBuf, versionMeta.dist);
 
   const extractedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolveto-npm-'));

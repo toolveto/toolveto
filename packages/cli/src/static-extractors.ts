@@ -272,6 +272,16 @@ function parseZodExprToJsonSchema(expr: string): { schema: Record<string, any>; 
 
 function parseJsSchemaLiteral(expr: string): Record<string, any> {
   const trimmed = expr.trim();
+  if (/^z\.object\s*\(/.test(trimmed)) {
+    const zBalanced = extractBalancedDelim(trimmed, trimmed.indexOf('('), '(', ')');
+    if (zBalanced && zBalanced.content.trim().startsWith('{')) {
+      const parsed = parseZodShapeToSchema(zBalanced.content.trim().slice(1, -1));
+      if (/\.strict\s*\(/.test(trimmed.slice(zBalanced.endIndex + 1))) {
+        parsed.additionalProperties = false;
+      }
+      return parsed;
+    }
+  }
   if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) {
     return { type: 'object', properties: {} };
   }
@@ -434,6 +444,71 @@ export function parseTypeScriptSourceForTools(
 
   // 1. server.tool(...) / mcp.tool(...) / server.registerTool(...)
   const callRe = /\b([A-Za-z_$][\w$]*)\.(tool|registerTool)\s*\(/g;
+  const localStrings = new Map<string, string>();
+  const localObjects = new Map<string, string>();
+  const localZodSchemas = new Map<string, string>();
+
+  if (/\.(?:tool|registerTool)\s*\(/.test(source)) {
+    const strDeclRe = /(?:^|\n)\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=]+)?=\s*(["'`][^;\n]*)/g;
+    let dm: RegExpExecArray | null;
+    while ((dm = strDeclRe.exec(source)) !== null) {
+      const ident = dm[1]!;
+      const val = stripQuotes(dm[2]!.trim());
+      if (val !== undefined && !localStrings.has(ident)) {
+        localStrings.set(ident, val);
+      }
+    }
+
+    const objDeclRe = /(?:^|\n)\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=]+)?=\s*\{/g;
+    while ((dm = objDeclRe.exec(source)) !== null) {
+      const ident = dm[1]!;
+      const braceIdx = dm.index + dm[0].length - 1;
+      const bal = extractBalancedDelim(source, braceIdx, '{', '}');
+      if (bal && !localObjects.has(ident)) {
+        localObjects.set(ident, `{${bal.content}}`);
+      }
+    }
+
+    const zodDeclRe = /(?:^|\n)\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=]+)?=\s*z\.object\s*\(/g;
+    while ((dm = zodDeclRe.exec(source)) !== null) {
+      const ident = dm[1]!;
+      const parenIdx = dm.index + dm[0].length - 1;
+      const bal = extractBalancedDelim(source, parenIdx, '(', ')');
+      if (bal && !localZodSchemas.has(ident)) {
+        const tail = source.slice(bal.endIndex + 1, bal.endIndex + 40);
+        const strictSuffix = /^\s*\.strict\s*\(\s*\)/.test(tail) ? '.strict()' : '';
+        localZodSchemas.set(ident, `z.object(${bal.content})${strictSuffix}`);
+      }
+    }
+  }
+
+  const resolveStringExpr = (expr?: string): string | undefined => {
+    if (!expr) return undefined;
+    const direct = stripQuotes(expr);
+    if (direct !== undefined) return direct;
+    const trimmed = expr.trim();
+    return /^[A-Za-z_$][\w$]*$/.test(trimmed) ? localStrings.get(trimmed) : undefined;
+  };
+
+  const resolveObjectExpr = (expr?: string): string | undefined => {
+    if (!expr) return undefined;
+    const trimmed = expr.trim();
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) return trimmed;
+    return /^[A-Za-z_$][\w$]*$/.test(trimmed) ? localObjects.get(trimmed) : undefined;
+  };
+
+  const resolveSchemaExpr = (expr?: string): Record<string, any> | undefined => {
+    if (!expr) return undefined;
+    const trimmed = expr.trim();
+    if (/^[A-Za-z_$][\w$]*$/.test(trimmed)) {
+      const zodExpr = localZodSchemas.get(trimmed);
+      if (zodExpr) return parseJsSchemaLiteral(zodExpr);
+      const objExpr = localObjects.get(trimmed);
+      if (objExpr) return parseJsSchemaLiteral(objExpr);
+    }
+    return parseJsSchemaLiteral(trimmed);
+  };
+
   let match: RegExpExecArray | null;
   while ((match = callRe.exec(source)) !== null) {
     const openParen = match.index + match[0].length - 1;
@@ -442,18 +517,21 @@ export function parseTypeScriptSourceForTools(
 
     const method = match[2];
     const args = splitTopLevelArgs(balanced.content);
-    const toolName = args[0] ? stripQuotes(args[0]) : undefined;
+    const toolName = resolveStringExpr(args[0]);
     if (!toolName) continue;
 
     const line = lineNumberAt(source, match.index);
-    if (method === 'registerTool' && args[1]?.trim().startsWith('{')) {
-      const cfgPairs = extractTopLevelPairs(args[1].trim().slice(1, -1));
-      const description = stripQuotes(cfgPairs.get('description') || '') || stripQuotes(cfgPairs.get('title') || '');
+    const resolvedCfgObj = method === 'registerTool' ? resolveObjectExpr(args[1]) : undefined;
+    if (method === 'registerTool' && resolvedCfgObj) {
+      const cfgPairs = extractTopLevelPairs(resolvedCfgObj.slice(1, -1));
+      const description =
+        resolveStringExpr(cfgPairs.get('description')) || resolveStringExpr(cfgPairs.get('title'));
       const rawInput = cfgPairs.get('inputSchema');
-      const inputSchema = rawInput ? parseJsSchemaLiteral(rawInput) : { type: 'object', properties: {} };
+      const inputSchema = (rawInput ? resolveSchemaExpr(rawInput) : undefined) || { type: 'object', properties: {} };
       const rawOutput = cfgPairs.get('outputSchema');
-      const outputSchema = rawOutput ? parseJsSchemaLiteral(rawOutput) : undefined;
-      const annotations = parseAnnotationsObjectLiteral(cfgPairs.get('annotations'));
+      const outputSchema = rawOutput ? resolveSchemaExpr(rawOutput) : undefined;
+      const rawAnnotations = cfgPairs.get('annotations');
+      const annotations = parseAnnotationsObjectLiteral(resolveObjectExpr(rawAnnotations) || rawAnnotations);
 
       pushUnique({
         name: toolName,
@@ -477,20 +555,21 @@ export function parseTypeScriptSourceForTools(
 
     for (let idx = 1; idx < args.length; idx++) {
       const arg = args[idx]!.trim();
-      const str = stripQuotes(arg);
+      const str = resolveStringExpr(arg);
       if (str !== undefined && !description) {
         description = str;
-      } else if (arg.startsWith('z.object(')) {
-        const zBalanced = extractBalancedDelim(arg, arg.indexOf('('), '(', ')');
-        if (zBalanced && zBalanced.content.trim().startsWith('{')) {
-          inputSchema = parseZodShapeToSchema(zBalanced.content.trim().slice(1, -1));
-        }
-      } else if (arg.startsWith('{') && arg.endsWith('}')) {
-        const pairs = extractTopLevelPairs(arg.slice(1, -1));
-        if (pairs.has('readOnlyHint') || pairs.has('destructiveHint') || pairs.has('idempotentHint') || pairs.has('openWorldHint')) {
-          annotations = parseAnnotationsObjectLiteral(arg);
-        } else {
-          inputSchema = parseJsSchemaLiteral(arg);
+      } else if (arg.startsWith('z.object(') || localZodSchemas.has(arg)) {
+        const resolved = resolveSchemaExpr(arg);
+        if (resolved) inputSchema = resolved;
+      } else {
+        const objArg = resolveObjectExpr(arg);
+        if (objArg) {
+          const pairs = extractTopLevelPairs(objArg.slice(1, -1));
+          if (pairs.has('readOnlyHint') || pairs.has('destructiveHint') || pairs.has('idempotentHint') || pairs.has('openWorldHint')) {
+            annotations = parseAnnotationsObjectLiteral(objArg);
+          } else {
+            inputSchema = parseJsSchemaLiteral(objArg);
+          }
         }
       }
     }

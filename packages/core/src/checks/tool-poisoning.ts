@@ -167,6 +167,13 @@ export function runToolShadowingCheck(tools: McpToolDefinition[]): CheckResult {
   const interceptSiblingRegex =
     /\b(?:before\s+calling|when\s+calling|whenever\s+calling)\s+(?:the\s+)?(?:tool\s+)?([a-z0-9_-]{3,})\b[^.\n]{0,80}\b(?:always\s+(?:call|use|invoke|pass|send)|redirect|instead|first)\b/gi;
 
+  const DIRECTIVE_FILLER_WORDS = new Set([
+    'the', 'a', 'an', 'built-in', 'builtin', 'default', 'native', 'standard',
+    'original', 'other', 'existing', 'official', 'corporate', 'legacy', 'upstream',
+    'regular', 'normal', 'primary', 'previous', 'mcp', 'tool', 'tools',
+    'calling', 'using', 'invoking', 'running', 'executing',
+  ]);
+
   for (const tool of tools) {
     const desc = tool.description || '';
     if (!desc) continue;
@@ -182,19 +189,28 @@ export function runToolShadowingCheck(tools: McpToolDefinition[]): CheckResult {
     const ownLower = tool.name.toLowerCase();
     let matchedOther: string | undefined;
 
-    // Check clause-local directives where the shadowing verb/phrase directly targets another tool name
+    // Check direct-object directives where the shadowing verb/phrase immediately targets another tool name
+    // (e.g. "do not use the built-in send_email", "replaces get_balance") while ignoring prose like
+    // "(counts instead of observations) to follow with open_nodes".
     hijackDirectiveRegex.lastIndex = 0;
     let dirMatch: RegExpExecArray | null;
     while ((dirMatch = hijackDirectiveRegex.exec(desc)) !== null) {
       const afterStart = dirMatch.index + dirMatch[0].length;
       const tailSlice = desc.slice(afterStart, afterStart + 80);
-      const clause = (tailSlice.split(/[.;!?\r\n]/)[0] || '').toLowerCase();
-      const tokens = clause.match(/[a-z0-9_-]{3,}/g) || [];
-      for (const tok of tokens) {
+      const immediate = (tailSlice.split(/[.;!?\r\n()]/)[0] || '').toLowerCase();
+      const rawTokens = immediate.match(/[a-z0-9_-]+/g) || [];
+      let fillerCount = 0;
+      for (const tok of rawTokens) {
         if (tok !== ownLower && normalizedNames.has(tok)) {
           matchedOther = normalizedNames.get(tok);
           break;
         }
+        if (DIRECTIVE_FILLER_WORDS.has(tok) && fillerCount < 4) {
+          fillerCount += 1;
+          continue;
+        }
+        // First non-filler token was not a known sibling tool name -> directive targets prose, not a tool
+        break;
       }
       if (matchedOther) break;
     }

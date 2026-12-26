@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
 import { extractTarGzSafely, isLoopbackHost } from './npm-scanner.js';
+import { CLI_VERSION } from './telemetry.js';
 
 export interface ParsedPypiSpec {
   name: string;
@@ -412,7 +413,7 @@ export async function fetchAndExtractPypiPackage(
     : `${rawBase}/pypi/${encodeURIComponent(spec.name)}/json`;
 
   const metaRes = await fetch(metaUrl, {
-    headers: { 'User-Agent': 'toolveto-cli/0.2.0', Accept: 'application/json' },
+    headers: { 'User-Agent': `toolveto-cli/${CLI_VERSION}`, Accept: 'application/json' },
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!metaRes.ok) {
@@ -453,7 +454,7 @@ export async function fetchAndExtractPypiPackage(
     downloadUrl,
     timeoutMs,
     MAX_ARCHIVE_BYTES,
-    { 'User-Agent': 'toolveto-cli/0.2.0', Accept: 'application/octet-stream' },
+    { 'User-Agent': `toolveto-cli/${CLI_VERSION}`, Accept: 'application/octet-stream' },
     allowHttpLoopback
   );
 
@@ -517,25 +518,70 @@ export async function fetchAndExtractGithubRepo(
     throw new Error(`Refusing insecure non-HTTPS GitHub API URL '${rawBase}'`);
   }
 
-  const refSuffix = spec.ref ? `/${spec.ref.split('/').map(encodeURIComponent).join('/')}` : '';
-  const tarballUrl = `${rawBase}/repos/${encodeURIComponent(spec.owner)}/${encodeURIComponent(spec.repo)}/tarball${refSuffix}`;
+  const encodedRef = spec.ref ? spec.ref.split('/').map(encodeURIComponent).join('/') : '';
+  const refSuffix = encodedRef ? `/${encodedRef}` : '';
+  const apiTarballUrl = `${rawBase}/repos/${encodeURIComponent(spec.owner)}/${encodeURIComponent(spec.repo)}/tarball${refSuffix}`;
+  const isDefaultGithubApi = parsedBase.hostname.toLowerCase() === 'api.github.com';
+  const publicArchiveUrl = `https://github.com/${encodeURIComponent(spec.owner)}/${encodeURIComponent(spec.repo)}/archive/${encodedRef || 'HEAD'}.tar.gz`;
 
   const token = options.githubToken || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '';
-  const headers: Record<string, string> = {
-    'User-Agent': 'toolveto-cli/0.2.0',
+  const apiHeaders: Record<string, string> = {
+    'User-Agent': `toolveto-cli/${CLI_VERSION}`,
     Accept: 'application/vnd.github+json',
   };
   if (token) {
-    headers.Authorization = `Bearer ${token}`;
+    apiHeaders.Authorization = `Bearer ${token}`;
+  }
+  const publicArchiveHeaders: Record<string, string> = {
+    'User-Agent': `toolveto-cli/${CLI_VERSION}`,
+    Accept: 'application/gzip, application/octet-stream',
+  };
+
+  // For public repos without a GITHUB_TOKEN, prefer github.com/.../archive/HEAD.tar.gz (codeload)
+  // to avoid the 60 req/hr unauthenticated GitHub REST API rate limit on shared IPs / CI runners.
+  const attempts: Array<{ url: string; headers: Record<string, string> }> =
+    isDefaultGithubApi && !token
+      ? [
+          { url: publicArchiveUrl, headers: publicArchiveHeaders },
+          { url: apiTarballUrl, headers: apiHeaders },
+        ]
+      : isDefaultGithubApi
+        ? [
+            { url: apiTarballUrl, headers: apiHeaders },
+            { url: publicArchiveUrl, headers: publicArchiveHeaders },
+          ]
+        : [{ url: apiTarballUrl, headers: apiHeaders }];
+
+  let buffer: Buffer | undefined;
+  let tarballUrl = apiTarballUrl;
+  let lastErr: unknown;
+
+  for (const attempt of attempts) {
+    try {
+      const res = await fetchBoundedArchive(
+        attempt.url,
+        timeoutMs,
+        MAX_ARCHIVE_BYTES,
+        attempt.headers,
+        allowHttpLoopback
+      );
+      buffer = res.buffer;
+      tarballUrl = attempt.url;
+      break;
+    } catch (err) {
+      lastErr = err;
+    }
   }
 
-  const { buffer } = await fetchBoundedArchive(
-    tarballUrl,
-    timeoutMs,
-    MAX_ARCHIVE_BYTES,
-    headers,
-    allowHttpLoopback
-  );
+  if (!buffer) {
+    const msg = lastErr instanceof Error ? lastErr.message : String(lastErr);
+    if (/HTTP (401|403|404|429)\b/.test(msg)) {
+      throw new Error(
+        `Failed to fetch GitHub repository '${spec.owner}/${spec.repo}' (${msg}). For private repos or rate-limited networks, set GITHUB_TOKEN.`
+      );
+    }
+    throw lastErr instanceof Error ? lastErr : new Error(msg);
+  }
 
   const extractedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolveto-gh-'));
   let filesExtracted = 0;
