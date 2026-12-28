@@ -22,7 +22,7 @@ function resolveCliVersion(): string {
       // ignore and fall back
     }
   }
-  return '0.2.0';
+  return '0.3.0';
 }
 
 export const CLI_VERSION = resolveCliVersion();

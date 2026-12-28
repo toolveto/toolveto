@@ -298,7 +298,7 @@ export function buildOscalAssessmentResults(input: OscalAssessmentInput): Record
       metadata: {
         title: input.metadataTitle || `ToolVeto SOC 2 AI & AIUC-1 Readiness Assessment — ${input.subject}`,
         'last-modified': assessedAt,
-        version: '0.2.0',
+        version: '0.3.0',
         'oscal-version': '1.1.2',
         props: [
           { name: 'toolveto-subject', value: input.subject },

@@ -137,7 +137,7 @@ export class HttpMcpClient implements McpClient {
         },
         clientInfo: {
           name: 'toolveto-harness',
-          version: '0.2.0',
+          version: '0.3.0',
         },
       });
       if (initRes?.protocolVersion) {
@@ -165,7 +165,7 @@ export class HttpMcpClient implements McpClient {
       const res = await this.jsonRpcRequest('server/discover', {
         protocolVersion: this.protocolVersion,
         capabilities: { tools: {}, tasks: { supported: true, inputRequired: true } },
-        clientInfo: { name: 'toolveto-harness', version: '0.2.0' },
+        clientInfo: { name: 'toolveto-harness', version: '0.3.0' },
         _meta: { protocolVersion: this.protocolVersion, client: 'toolveto-harness' },
       });
       if (res?.protocolVersion) {
