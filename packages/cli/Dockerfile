@@ -9,10 +9,14 @@ RUN corepack enable && corepack prepare pnpm@10.5.2 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.base.json tsconfig.json ./
 COPY packages/core ./packages/core
+COPY packages/shield ./packages/shield
+COPY packages/gateway ./packages/gateway
 COPY packages/cli ./packages/cli
 
-RUN pnpm install --frozen-lockfile --filter @toolveto/core --filter toolveto
+RUN pnpm install --frozen-lockfile
 RUN pnpm --filter @toolveto/core run build
+RUN pnpm --filter @toolveto/shield run build
+RUN pnpm --filter toolveto-gateway run build
 RUN pnpm --filter toolveto run build
 RUN pnpm --filter toolveto --legacy deploy --prod /app/deployed-cli || pnpm --filter toolveto deploy --prod /app/deployed-cli
 
