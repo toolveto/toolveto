@@ -5,7 +5,27 @@ import * as crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import type { SuiteSummary } from '@toolveto/core';
 
-export const CLI_VERSION = '0.2.0';
+function resolveCliVersion(): string {
+  const candidates = [
+    path.resolve(__dirname, '../package.json'),
+    path.resolve(__dirname, '../../package.json'),
+  ];
+  for (const pkgPath of candidates) {
+    try {
+      if (fs.existsSync(pkgPath)) {
+        const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+        if (parsed?.name === 'toolveto' && typeof parsed?.version === 'string' && parsed.version.trim()) {
+          return parsed.version.trim();
+        }
+      }
+    } catch {
+      // ignore and fall back
+    }
+  }
+  return '0.2.0';
+}
+
+export const CLI_VERSION = resolveCliVersion();
 export const DEFAULT_CLOUD_API_URL = (process.env.TOOLVETO_API_URL || 'https://toolveto.ai').replace(/\/+$/, '');
 
 export interface StoredCloudConfig {

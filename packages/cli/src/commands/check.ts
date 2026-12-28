@@ -10,6 +10,7 @@ import {
   SuiteSummary,
 } from '@toolveto/core';
 import {
+  CLI_VERSION,
   runPlgTelemetryAndUpdateCheck,
   isTelemetryDryRun,
   resolveCloudCredentials,
@@ -38,6 +39,14 @@ export interface CheckCommandOptions {
   noTelemetry?: boolean;
   telemetryDryRun?: boolean;
   contributeGenome?: boolean;
+  ignorefile?: string;
+  ignoreFile?: string;
+  noIgnore?: boolean;
+  ignore?: boolean;
+  quiet?: boolean;
+  registryUrl?: string;
+  pypiUrl?: string;
+  githubApiUrl?: string;
 }
 
 export interface NvidiaNimCertificationReport {
@@ -450,7 +459,7 @@ export function createEphemeralMockClient(tools: McpToolDefinition[]): InMemoryM
 }
 
 export async function checkCommand(
-  targetPath: string,
+  targetPath: string = '.',
   options: CheckCommandOptions = {}
 ): Promise<SuiteSummary | undefined> {
   const { apiUrl, token: cloudToken } = resolveCloudCredentials({ apiUrl: options.apiUrl });
@@ -476,7 +485,7 @@ export async function checkCommand(
   let tools: McpToolDefinition[] = [];
   let client: McpClient | null = null;
   const cleanTarget = (targetPath || '.').replace(/^stdio:\/\//i, '');
-  const targetDisplay = cleanTarget || '.';
+  let targetDisplay = cleanTarget || '.';
 
   try {
     const discovered = await discoverToolsFromTarget(targetPath || '.', {
@@ -485,9 +494,15 @@ export async function checkCommand(
       demo: options.demo,
       keepClientOpen: true,
       demoFallbackTools: DEMO_CHECK_TOOLS,
+      registryUrl: options.registryUrl,
+      pypiUrl: options.pypiUrl,
+      githubApiUrl: options.githubApiUrl,
     });
     tools = discovered.tools;
     client = discovered.client;
+    if (discovered.resolvedTargetDisplay) {
+      targetDisplay = discovered.resolvedTargetDisplay;
+    }
 
     if (tools.length === 0) {
       console.error(`\n❌ Error: No tools discovered at ${targetDisplay}.`);
@@ -503,7 +518,12 @@ export async function checkCommand(
     }
 
     const checkStartMs = Date.now();
-    const localTargetDir = cleanTarget && !cleanTarget.startsWith('http') ? cleanTarget : '.';
+    const localTargetDir =
+      cleanTarget && !cleanTarget.startsWith('http') && !/^(?:npm|pypi|github|gh):/i.test(cleanTarget)
+        ? cleanTarget
+        : '.';
+    const ignoreFile = options.ignoreFile || options.ignorefile;
+    const noIgnore = options.noIgnore === true || options.ignore === false;
     const summary =
       usingEphemeralMock && client
         ? await evaluateServer(client, {
@@ -516,6 +536,8 @@ export async function checkCommand(
             resourceTemplates: discovered.resourceTemplates,
             prompts: discovered.prompts,
             transportMode: discovered.transportMode,
+            ignoreFile,
+            noIgnore,
           })
         : await runSuite(targetDisplay, tools, {
             client: client || undefined,
@@ -526,6 +548,8 @@ export async function checkCommand(
             resourceTemplates: discovered.resourceTemplates,
             prompts: discovered.prompts,
             transportMode: discovered.transportMode,
+            ignoreFile,
+            noIgnore,
           });
     const durationMs = Date.now() - checkStartMs;
 
@@ -673,7 +697,7 @@ export async function checkCommand(
               driver: {
                 name: 'ToolVeto',
                 informationUri: 'https://toolveto.ai',
-                version: '0.2.0',
+                version: CLI_VERSION,
                 rules: Array.from(new Map(summary.results.map((r) => [r.checkId, r])).values()).map((r) => ({
                   id: r.checkId,
                   name: `${r.dimension}-${r.checkId}`,
@@ -719,8 +743,10 @@ export async function checkCommand(
       emitOutput(JSON.stringify(sarifReport, null, 2));
     } else if (options.format === 'github-pr') {
       emitOutput(renderPRComment(summary) + (nimReport ? formatNvidiaNimMarkdownSection(nimReport) : ''));
-    } else {
-      let terminalReport = formatTerminalReport(summary);
+    } else if (!options.quiet) {
+      let terminalReport = formatTerminalReport(summary, {
+        detailed: options.format === 'detailed',
+      });
       if (nimReport && !nimReport.certified) {
         terminalReport = terminalReport.replace(
           '✅ MERGE READY: All ToolVeto safety gates and invariant checks passed.',

@@ -9,7 +9,7 @@ import dns from 'node:dns';
 import { PassThrough } from 'node:stream';
 import { discoverToolsFromTarget, resolvePythonInterpreter } from '../discovery.js';
 import { startStdioShieldProxy, loadToolVetoSecretsEnv } from '../stdio-proxy.js';
-import { evaluateOfflineLicenseLifecycle, computeClusterUidHash } from '../telemetry.js';
+import { CLI_VERSION, evaluateOfflineLicenseLifecycle, computeClusterUidHash } from '../telemetry.js';
 import { evidenceCommand } from '../commands/evidence.js';
 import { verifyCommand } from '../commands/verify.js';
 import { fixCommand, validateCustomLlmEndpoint, validateLlmSynthesizedPatch } from '../commands/fix.js';
@@ -297,7 +297,7 @@ process.exit(0);
       await initCommand(tmpInit, { ci: 'github-actions' });
       const wf = fs.readFileSync(path.join(tmpInit, '.github', 'workflows', 'toolveto.yml'), 'utf8');
       assert.ok(!wf.includes('toolveto@latest'), 'init.ts must pin toolveto version instead of @latest');
-      assert.ok(wf.includes('toolveto@0.2.0'));
+      assert.ok(wf.includes(`toolveto@${CLI_VERSION}`));
     } finally {
       fs.rmSync(tmpInit, { recursive: true, force: true });
     }

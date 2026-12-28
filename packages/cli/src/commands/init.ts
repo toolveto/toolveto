@@ -8,9 +8,41 @@ export interface InitOptions {
   force?: boolean;
   apiUrl?: string;
   licenseKey?: string;
+  withCbom?: boolean;
+  cbomTarget?: string;
+  preCommit?: boolean;
+  withIgnore?: boolean;
 }
 
-const GITHUB_ACTIONS_WORKFLOW = `name: ToolVeto MCP Reliability & Chaos Gate
+const SAFE_CBOM_TARGET_RE = /^[A-Za-z0-9._/:@,-]{1,256}$/;
+
+function sanitizeCbomTarget(raw?: string): string {
+  const clean = String(raw || '.').trim();
+  if (!clean) return '.';
+  if (!SAFE_CBOM_TARGET_RE.test(clean) || clean.includes('..')) {
+    throw new Error(`Invalid --cbom-target '${raw}': contains unsupported characters`);
+  }
+  return clean;
+}
+
+function buildGitHubActionsWorkflow(withCbom: boolean, cbomTarget: string): string {
+  const cbomSteps = withCbom
+    ? `
+      - name: Generate CycloneDX 1.6 Post-Quantum CBOM
+        run: |
+          npx --yes toolveto@${CLI_VERSION} cbom "${cbomTarget}" --out toolveto-cbom.cdx.json
+
+      - name: Upload CycloneDX 1.6 CBOM Artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: toolveto-cbom
+          path: toolveto-cbom.cdx.json
+          if-no-files-found: ignore
+`
+    : '';
+
+  return `name: ToolVeto MCP Reliability & Chaos Gate
 
 on:
   pull_request:
@@ -52,9 +84,22 @@ jobs:
           if [ -f "toolveto.lock.json" ]; then
             npx --yes toolveto@${CLI_VERSION} lock . --verify --repo "\${{ github.repository }}"
           fi
-`;
+${cbomSteps}`;
+}
 
-const GITLAB_CI_WORKFLOW = `# ToolVeto MCP Reliability & Chaos Gate (GitLab CI)
+function buildGitLabCiWorkflow(withCbom: boolean, cbomTarget: string): string {
+  const cbomScript = withCbom
+    ? `    - npx --yes toolveto@${CLI_VERSION} cbom "${cbomTarget}" --out toolveto-cbom.cdx.json\n`
+    : '';
+  const cbomArtifacts = withCbom
+    ? `  artifacts:
+    when: always
+    paths:
+      - toolveto-cbom.cdx.json
+`
+    : '';
+
+  return `# ToolVeto MCP Reliability & Chaos Gate (GitLab CI)
 stages:
   - mcp-audit
 
@@ -71,33 +116,98 @@ toolveto_reliability_gate:
       if [ -f "toolveto.lock.json" ]; then
         npx --yes toolveto@${CLI_VERSION} lock . --verify --repo "$CI_PROJECT_PATH"
       fi
-  rules:
+${cbomScript}${cbomArtifacts}  rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+`;
+}
+
+function buildPreCommitConfig(withCbom: boolean): string {
+  const cbomHook = withCbom
+    ? `      - id: toolveto-cbom\n`
+    : '';
+  return `# ToolVeto pre-commit hooks (https://pre-commit.com)
+repos:
+  - repo: https://github.com/toolveto/toolveto
+    rev: v${CLI_VERSION}
+    hooks:
+      - id: toolveto-check
+${cbomHook}`;
+}
+
+const STARTER_TOOLVETOIGNORE = `# ToolVeto suppression file (.toolvetoignore)
+# Syntax (Trivy-style, with fail-closed expiration dates):
+#   <CHECK_ID>                           # suppress check globally
+#   <CHECK_ID>:<tool_name>               # suppress check for one tool
+#   <CHECK_ID> exp:YYYY-MM-DD            # auto-expires after date (fails closed)
+#
+# Example:
+# TC-SCHEMA-003:legacy_read_tool exp:2027-06-30  # tracked in SEC-104
 `;
 
 export async function initCommand(targetDir = '.', options: InitOptions = {}): Promise<void> {
   const ciProvider = (options.ci || 'github-actions').toLowerCase();
   const baseDir = path.resolve(process.cwd(), targetDir);
-  const relPath =
-    options.output ||
-    (ciProvider === 'gitlab' ? '.gitlab-ci.toolveto.yml' : '.github/workflows/toolveto.yml');
-  const outPath = path.resolve(baseDir, relPath);
+  const withCbom = Boolean(options.withCbom || options.cbomTarget);
+  const cbomTarget = sanitizeCbomTarget(options.cbomTarget);
+  const createdFiles: string[] = [];
 
-  if (fs.existsSync(outPath) && !options.force) {
-    console.log(`\n✅ ToolVeto CI gate already exists at ${outPath} (use --force to overwrite).\n`);
-    await notifyOnboardingStep('step_1_ci_gate', '.github/workflows/toolveto.yml', {
-      apiUrl: options.apiUrl,
-      licenseKey: options.licenseKey,
-    });
-    return;
+  if (ciProvider === 'pre-commit') {
+    const outPath = path.resolve(baseDir, options.output || '.pre-commit-config.yaml');
+    if (fs.existsSync(outPath) && !options.force) {
+      console.log(`\n✅ ToolVeto pre-commit config already exists at ${outPath} (use --force to overwrite).\n`);
+    } else {
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, buildPreCommitConfig(withCbom), 'utf-8');
+      createdFiles.push(outPath);
+      console.log(`\n✅ Initialized ToolVeto pre-commit hooks at ${outPath}`);
+    }
+  } else {
+    const relPath =
+      options.output ||
+      (ciProvider === 'gitlab' ? '.gitlab-ci.toolveto.yml' : '.github/workflows/toolveto.yml');
+    const outPath = path.resolve(baseDir, relPath);
+
+    if (fs.existsSync(outPath) && !options.force) {
+      console.log(`\n✅ ToolVeto CI gate already exists at ${outPath} (use --force to overwrite).\n`);
+    } else {
+      const template =
+        ciProvider === 'gitlab'
+          ? buildGitLabCiWorkflow(withCbom, cbomTarget)
+          : buildGitHubActionsWorkflow(withCbom, cbomTarget);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, template, 'utf-8');
+      createdFiles.push(outPath);
+      console.log(`\n✅ Initialized ToolVeto ${ciProvider} gate at ${outPath}`);
+    }
+
+    if (options.preCommit) {
+      const preCommitPath = path.resolve(baseDir, '.pre-commit-config.yaml');
+      if (fs.existsSync(preCommitPath) && !options.force) {
+        console.log(`ℹ️  Skipped .pre-commit-config.yaml (already exists; use --force to overwrite).`);
+      } else {
+        fs.writeFileSync(preCommitPath, buildPreCommitConfig(withCbom), 'utf-8');
+        createdFiles.push(preCommitPath);
+        console.log(`✅ Initialized ToolVeto pre-commit hooks at ${preCommitPath}`);
+      }
+    }
   }
 
-  const template = ciProvider === 'gitlab' ? GITLAB_CI_WORKFLOW : GITHUB_ACTIONS_WORKFLOW;
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  fs.writeFileSync(outPath, template, 'utf-8');
-  console.log(`\n✅ Initialized ToolVeto ${ciProvider} gate at ${outPath}`);
-  console.log(`   Next step: npx toolveto@${CLI_VERSION} lock . --output toolveto.lock.json\n`);
+  if (options.withIgnore) {
+    const ignorePath = path.resolve(baseDir, '.toolvetoignore');
+    if (fs.existsSync(ignorePath) && !options.force) {
+      console.log(`ℹ️  Skipped .toolvetoignore (already exists; use --force to overwrite).`);
+    } else {
+      fs.writeFileSync(ignorePath, STARTER_TOOLVETOIGNORE, 'utf-8');
+      createdFiles.push(ignorePath);
+      console.log(`✅ Created starter suppression file at ${ignorePath}`);
+    }
+  }
+
+  if (createdFiles.length > 0) {
+    console.log(`   Next step: npx toolveto@${CLI_VERSION} lock . --output toolveto.lock.json\n`);
+  }
+
   await notifyOnboardingStep('step_1_ci_gate', '.github/workflows/toolveto.yml', {
     apiUrl: options.apiUrl,
     licenseKey: options.licenseKey,

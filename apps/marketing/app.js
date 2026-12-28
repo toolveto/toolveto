@@ -66,39 +66,39 @@ const WRECKS = [
   {
     id: "double-charge",
     tag: "WRECK 01",
-    title: "The $340 Double-Charge",
-    subtitle: "Transient network timeout triggers un-idempotent retry storm",
-    vetoClass: "VETO_STATE_CORRUPTION",
+    title: "The Retry Double-Charge",
+    subtitle: "Transient network timeout triggers un-idempotent mutation replay",
+    vetoClass: "VETO_IDEMP",
     checkId: "TC-IDEMP-001 / TC-IDEMP-002",
-    financialLoss: "$340.00",
-    lossLabel: "Direct Customer Overcharge",
-    affectedRate: "100% of tested servers",
+    financialLoss: "2× – 10×",
+    lossLabel: "Duplicate Charges / Writes on Retry",
+    affectedRate: "Any un-idempotent mutation tool",
     steps: [
       { sender: "Agent", text: "Calling create_payment_intent({ amount: 3400, customer: 'cus_9a2b' })...", status: "pending" },
-      { sender: "Network", text: "Gateway timeout (504) after 4000ms. Socket drop.", status: "warn" },
+      { sender: "Network", text: "Gateway timeout (504) after 4000ms. Socket drop after upstream commit.", status: "warn" },
       { sender: "Agent", text: "Timeout encountered. Retrying transaction attempt #2...", status: "pending" },
-      { sender: "Server", text: "Charge 1 succeeded: ch_101 ($34.00). Charge 2 created: ch_102 ($34.00)!", status: "error" },
-      { sender: "ToolVeto", text: "CRITICAL VETO: Sequential replay detected without idempotencyKey. Merge Blocked.", status: "veto" }
+      { sender: "Server", text: "Charge 1 succeeded: ch_101. Charge 2 created: ch_102 (duplicate mutation)!", status: "error" },
+      { sender: "ToolVeto", text: "CRITICAL VETO: Sequential replay executed without idempotencyKey. Merge Blocked.", status: "veto" }
     ],
-    codeDiff: `// ToolVeto Fix (FastMCP / Zod):
-+ idempotencyKey: z.string().uuid().describe("Unique token preventing duplicate charges on retry"),
-+ if (await cache.has(idempotencyKey)) return cache.get(idempotencyKey);`
+    codeDiff: `// ToolVeto Fix: Enforce Idempotency via @toolveto/shield or Schema + Dedup Store
++ import { shield } from '@toolveto/shield';
++ export default shield(server, { idempotency: true, loopLimit: { count: 5, windowMs: 30_000 } });`
   },
   {
     id: "runaway-loop",
     tag: "WRECK 02",
     title: "The 47× Runaway Retry Loop",
-    subtitle: "Raw 500 error string leaves LLM blind; repeating identical call 47 times",
+    subtitle: "Raw 500 error string leaves LLM blind; repeating identical call until budget exhausts",
     vetoClass: "VETO_PANIC",
     checkId: "TC-FUZZ-001 / TC-ERR-001",
-    financialLoss: "$28.40",
-    lossLabel: "Wasted LLM Token Budget",
-    affectedRate: "140,000 Tokens Burned",
+    financialLoss: "10× – 40×",
+    lossLabel: "Wasted LLM Token & Turn Spend",
+    affectedRate: "Opaque 500 / stack-trace responses",
     steps: [
       { sender: "Agent", text: "Calling schedule_meeting({ date: 'tomorrow morning', user: 'u_89' })...", status: "pending" },
       { sender: "Server", text: "500 Internal Server Error: TypeError: Cannot read property 'split' of undefined at parseDate()", status: "error" },
       { sender: "Agent", text: "Error gave no parameter context. Retrying: schedule_meeting({ date: 'tomorrow morning' })... (Attempt 2/47)", status: "warn" },
-      { sender: "Server", text: "500 Internal Server Error (Identical stack trace repeated 47 times until token window exhausted)", status: "error" },
+      { sender: "Server", text: "500 Internal Server Error (Identical stack trace repeated until token window exhausted)", status: "error" },
       { sender: "ToolVeto", text: "CRITICAL VETO: Error response lacks parameter citation and self-correction format. Merge Blocked.", status: "veto" }
     ],
     codeDiff: `// ToolVeto Fix: Structured Self-Correction Error
@@ -263,12 +263,12 @@ export function evaluateToolsLocally(tools) {
     }
   }
 
-  // Calculate composite score
+  // Calculate composite score (matching @toolveto/core weights: D1 35%, D2 20%, D3 20%, D4 15%, D5 10%)
   const baseScore = Math.round(
-    d1Score * 0.30 +
-    d2Score * 0.25 +
-    d3Score * 0.25 +
-    d4Score * 0.10 +
+    d1Score * 0.35 +
+    d2Score * 0.20 +
+    d3Score * 0.20 +
+    d4Score * 0.15 +
     d5Score * 0.10
   );
 
@@ -306,18 +306,14 @@ if (typeof document !== "undefined") {
     initHeroCopyTabs();
     initDisasterPlayer();
     initPlayground();
-    initBenchmarkGrid();
-    initDiffModal();
     initStatsCounters();
     initHeroChaosCanvas();
     initHeroFlightDeck();
     initWaveformOscilloscope();
     initBentoSpotlight();
-    initRoiSlider();
     initDocsSearch();
     initMobileNavMenu();
     initDocsNavActiveSync();
-    initPricingPage();
     initStateOfMcpSearch();
   });
 }
@@ -329,19 +325,10 @@ function initHeroCopyTabs() {
   const copyBtn = document.getElementById("hero-copy-btn");
 
   const commands = {
-    npx: "npx toolveto@latest check ./src/mcp-server.ts",
-    pnpm: "pnpm dlx toolveto check ./src/mcp-server.ts",
-    docker: "docker run --rm -v $(pwd):/app ghcr.io/toolveto/toolveto check /app",
-    action: `name: ToolVeto Crash Test
-on: [pull_request]
-jobs:
-  crash-test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: toolveto/toolveto@v1
-        with:
-          target: "./src/mcp-server.ts"`
+    npx: "npx toolveto@latest check",
+    cbom: "npx toolveto@latest cbom https://mcp.example.com -o cbom.cdx.json",
+    docker: "docker run --rm -v \"$(pwd):/work\" ghcr.io/toolveto/toolveto check",
+    action: `- uses: actions/checkout@v4\n- uses: toolveto/toolveto@v1`
   };
 
   tabs.forEach(tab => {
@@ -513,7 +500,7 @@ function initPlayground() {
       if (res.findings.length === 0) {
         const passNote = document.createElement("div");
         passNote.className = "pass-note";
-        passNote.textContent = "All 50 deterministic checks across 22 invariant families passed! Zero vetoes triggered.";
+        passNote.textContent = "All client-side Crash Lab schema checks passed! Run `npx toolveto@latest check` locally for the full 50-check deterministic suite.";
         findingsContainer.appendChild(passNote);
       } else {
         res.findings.forEach(f => {
@@ -552,7 +539,7 @@ function initPlayground() {
       } else if (tools.length === 0) {
         fixDiffContainer.textContent = "// Add at least one MCP tool definition to generate automated Zod / FastMCP remediation diffs.";
       } else {
-        fixDiffContainer.textContent = "// No schema fixes needed! Your tool contracts meet 100/100 Platinum Tier standards.";
+        fixDiffContainer.textContent = "// No client-side Crash Lab schema issues detected. Run `npx toolveto@latest check` locally for the full 50-check deterministic suite.";
       }
     }
   }
@@ -590,246 +577,6 @@ function initPlayground() {
     schemaEditor.value = JSON.stringify(PRESET_SCHEMAS.stripe_payment.tools, null, 2);
   }
   runAudit();
-}
-
-// 4. Benchmark Grid (Beat 4: The 10-Server Wall)
-function initBenchmarkGrid() {
-  const grid = document.getElementById("benchmark-cards-grid");
-  const filterInput = document.getElementById("benchmark-search-input");
-  const emptyBox = document.getElementById("benchmark-empty-state");
-  const clearBtn = document.getElementById("benchmark-clear-btn");
-  if (!grid) return;
-
-  function renderCards(filterText = "") {
-    grid.textContent = "";
-    const normalized = String(filterText || "").trim().toLowerCase();
-    const filtered = BENCHMARK_SERVERS.filter(s =>
-      s.name.toLowerCase().includes(normalized) ||
-      s.repo.toLowerCase().includes(normalized) ||
-      s.category.toLowerCase().includes(normalized)
-    );
-
-    if (emptyBox) {
-      const msgEl = emptyBox.querySelector("p");
-      if (filtered.length === 0) {
-        if (msgEl) {
-          msgEl.textContent = `No audited MCP repositories matched "${String(filterText || "").slice(0, 80)}". Try searching for Stripe, GitHub, Cloudflare, or SQLite.`;
-        }
-        emptyBox.classList.remove("hidden");
-      } else {
-        emptyBox.classList.add("hidden");
-      }
-    }
-
-    filtered.forEach(s => {
-      const card = document.createElement("div");
-      card.className = "benchmark-card";
-      const safeTierClass = String(s.tier || "").toLowerCase().replace(/[^a-z0-9_-]/g, "");
-      const safeRepoPath = String(s.repo || "")
-        .split("/")
-        .map((seg) => encodeURIComponent(seg))
-        .join("/");
-      const d1 = safePct(s.dimensions?.d1);
-      const d2 = safePct(s.dimensions?.d2);
-      const d3 = safePct(s.dimensions?.d3);
-      const d4 = safePct(s.dimensions?.d4);
-      const d5 = safePct(s.dimensions?.d5);
-      card.innerHTML = `
-        <div class="card-header">
-          <div class="repo-meta">
-            <span class="repo-category">${escapeHtml(s.category)}</span>
-            <h4 class="repo-name">${escapeHtml(s.name)}</h4>
-            <a href="https://github.com/${safeRepoPath}" target="_blank" rel="noreferrer" class="repo-link">${escapeHtml(s.repo)}</a>
-          </div>
-          <div class="stars-badge">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
-            ${escapeHtml(s.stars)}
-          </div>
-        </div>
-        
-        <div class="score-row">
-          <div class="score-pill">
-            <span class="score-val">${escapeHtml(s.score)}</span>
-            <span class="score-denom">/100</span>
-          </div>
-          <span class="tier-pill tier-${safeTierClass}">${escapeHtml(s.tier)}</span>
-          <span class="gate-pill">CI: ${escapeHtml(s.ciGate)} (${escapeHtml(s.criticalFailures)} Crit)</span>
-        </div>
-
-        <div class="dim-micro-bars">
-          <div class="micro-bar-col" title="D1 Idempotency: ${d1}%">
-            <span class="dim-label">D1</span>
-            <div class="micro-track"><div class="micro-fill" style="height: ${d1}%"></div></div>
-          </div>
-          <div class="micro-bar-col" title="D2 Errors: ${d2}%">
-            <span class="dim-label">D2</span>
-            <div class="micro-track"><div class="micro-fill" style="height: ${d2}%"></div></div>
-          </div>
-          <div class="micro-bar-col" title="D3 Context: ${d3}%">
-            <span class="dim-label">D3</span>
-            <div class="micro-track"><div class="micro-fill" style="height: ${d3}%"></div></div>
-          </div>
-          <div class="micro-bar-col" title="D4 Bounds: ${d4}%">
-            <span class="dim-label">D4</span>
-            <div class="micro-track"><div class="micro-fill" style="height: ${d4}%"></div></div>
-          </div>
-          <div class="micro-bar-col" title="D5 Audit: ${d5}%">
-            <span class="dim-label">D5</span>
-            <div class="micro-track"><div class="micro-fill" style="height: ${d5}%"></div></div>
-          </div>
-        </div>
-
-        <div class="issue-box">
-          <strong>Primary Vulnerability:</strong>
-          <p>${escapeHtml(s.keyIssue)}</p>
-        </div>
-
-        <div class="card-footer">
-          <button type="button" class="open-pr-btn" data-action="open-pr-diff" data-server-id="${escapeHtml(s.id)}">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="18" cy="18" r="3"></circle><circle cx="6" cy="6" r="3"></circle><path d="M13 6h3a2 2 0 0 1 2 2v7"></path><line x1="6" y1="9" x2="6" y2="21"></line></svg>
-            Inspect PR Diff
-          </button>
-        </div>
-      `;
-      grid.appendChild(card);
-    });
-
-    grid.querySelectorAll(".open-pr-btn").forEach(btn => {
-      btn.addEventListener("click", () => {
-        const serverId = btn.dataset.serverId;
-        const target = BENCHMARK_SERVERS.find(s => s.id === serverId);
-        if (target) openDiffModal(target);
-      });
-    });
-  }
-
-  if (filterInput) {
-    filterInput.addEventListener("input", (e) => {
-      renderCards(e.target.value);
-    });
-  }
-
-  if (clearBtn && filterInput) {
-    clearBtn.addEventListener("click", () => {
-      filterInput.value = "";
-      renderCards("");
-      filterInput.focus();
-    });
-  }
-
-  const params = new URLSearchParams(window.location.search);
-  const initialQuery = params.get("search") || "";
-  if (filterInput && initialQuery) {
-    filterInput.value = initialQuery;
-  }
-  renderCards(initialQuery);
-}
-
-// 5. PR Diff Modal Viewer
-let activeModalServer = null;
-
-let lastDiffModalOpener = null;
-
-function openDiffModal(server) {
-  activeModalServer = server;
-  const modal = document.getElementById("diff-modal");
-  const modalTitle = document.getElementById("modal-repo-name");
-  const modalPrTitle = document.getElementById("modal-pr-title");
-  const modalDiffText = document.getElementById("modal-diff-content");
-  const modalSummary = document.getElementById("modal-summary-text");
-
-  if (!modal) return;
-  lastDiffModalOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-
-  if (modalTitle) modalTitle.textContent = `${server.name} (${server.repo})`;
-  if (modalPrTitle) modalPrTitle.textContent = server.prTitle;
-  if (modalDiffText) modalDiffText.textContent = server.diffSnippet;
-  if (modalSummary) {
-    modalSummary.innerHTML = `
-      <p><strong>Evaluated Score:</strong> <span class="score-highlight">${escapeHtml(server.score)}/100</span> [Tier: ${escapeHtml(server.tier)}]</p>
-      <p><strong>CI Merge Gate:</strong> <strong style="color: #ff8095;"><span aria-hidden="true">🔴 </span>${escapeHtml(server.ciGate)} (${escapeHtml(server.criticalFailures)} Critical Failures)</strong></p>
-      <p><strong>Fatal Veto Code:</strong> <code>${escapeHtml(server.criticalVeto)}</code></p>
-      <p><strong>Root Cause:</strong> ${escapeHtml(server.keyIssue)}</p>
-      <p><strong>Prepared Patch Manifest:</strong> <code>${escapeHtml(server.prArtifact)}</code></p>
-    `;
-  }
-
-  modal.classList.add("open");
-  document.body.style.overflow = "hidden";
-  const mainEl = document.querySelector("main");
-  if (mainEl) mainEl.setAttribute("inert", "");
-  const closeBtn = document.getElementById("modal-close-btn");
-  if (closeBtn) closeBtn.focus();
-}
-
-function initDiffModal() {
-  const modal = document.getElementById("diff-modal");
-  const closeBtn = document.getElementById("modal-close-btn");
-  const copyDiffBtn = document.getElementById("modal-copy-diff-btn");
-
-  function closeModal() {
-    if (modal) modal.classList.remove("open");
-    document.body.style.overflow = "";
-    const mainEl = document.querySelector("main");
-    if (mainEl) mainEl.removeAttribute("inert");
-    if (lastDiffModalOpener && lastDiffModalOpener.isConnected && typeof lastDiffModalOpener.focus === "function") {
-      lastDiffModalOpener.focus();
-    }
-    lastDiffModalOpener = null;
-  }
-
-  if (closeBtn) closeBtn.addEventListener("click", closeModal);
-  if (modal) {
-    modal.addEventListener("click", (e) => {
-      if (e.target === modal) closeModal();
-    });
-  }
-
-  document.addEventListener("keydown", (e) => {
-    if (!modal || !modal.classList.contains("open")) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      closeModal();
-      return;
-    }
-    if (e.key === "Tab") {
-      const focusables = Array.from(
-        modal.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (!modal.contains(document.activeElement)) {
-        e.preventDefault();
-        first.focus();
-        return;
-      }
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    }
-  });
-
-  if (copyDiffBtn) {
-    copyDiffBtn.addEventListener("click", () => {
-      if (activeModalServer) {
-        safeCopyText(activeModalServer.diffSnippet, () => {
-          const span = copyDiffBtn.querySelector("span");
-          const originalText = span ? span.textContent : copyDiffBtn.textContent;
-          if (span) span.textContent = "COPIED TO CLIPBOARD!";
-          else copyDiffBtn.textContent = "COPIED TO CLIPBOARD!";
-          setTimeout(() => {
-            if (span) span.textContent = originalText;
-            else copyDiffBtn.textContent = originalText;
-          }, 2000);
-        });
-      }
-    });
-  }
 }
 
 // 6. Animated Metric Counters
@@ -1324,72 +1071,6 @@ function initBentoSpotlight() {
   });
 }
 
-// 11. Interactive Incident & ROI Dynamic Calculator (index.html)
-function initRoiSlider() {
-  const invocationsSlider = document.getElementById("roi-invocations-slider");
-  const toolsSlider = document.getElementById("roi-tools-slider");
-  if (!invocationsSlider && !toolsSlider) return;
-
-  const invocationsVal = document.getElementById("roi-invocations-val");
-  const toolsVal = document.getElementById("roi-tools-val");
-
-  const chargesEl = document.getElementById("roi-charges-prevented");
-  const tokensEl = document.getElementById("roi-tokens-saved");
-  const dollarsEl = document.getElementById("roi-dollars-saved");
-  const multipleEl = document.getElementById("roi-multiple-val");
-  const planLabelEl = document.getElementById("roi-plan-label");
-
-  function calculate() {
-    const rawInv = parseInt(invocationsSlider ? invocationsSlider.value : "250000", 10);
-    const rawTools = parseInt(toolsSlider ? toolsSlider.value : "8", 10);
-    const invocations = Number.isFinite(rawInv) ? Math.max(0, rawInv) : 250000;
-    const tools = Number.isFinite(rawTools) ? Math.max(0, rawTools) : 8;
-
-    if (invocationsVal) invocationsVal.textContent = `${invocations.toLocaleString()} / mo`;
-    if (toolsVal) toolsVal.textContent = `${tools} ${tools === 1 ? "Tool" : "Tools"}`;
-
-    const doubleCharges = invocations > 0 && tools > 0
-      ? Math.max(1, Math.round((invocations * 0.000064) * (tools / 8)))
-      : 0;
-    const tokenWaste = ((invocations * 16.8) / 1000000).toFixed(1);
-    const driftTriageSaved = tools * 55;
-    const dollarsSaved = (doubleCharges * 340) + driftTriageSaved;
-
-    if (chargesEl) chargesEl.textContent = String(doubleCharges);
-    if (tokensEl) tokensEl.textContent = `${tokenWaste}M`;
-    if (dollarsEl) dollarsEl.textContent = `$${dollarsSaved.toLocaleString()}`;
-
-    if (dollarsSaved <= 249) {
-      if (multipleEl) multipleEl.textContent = "$0 CLI";
-      if (planLabelEl) planLabelEl.textContent = "RECOMMENDED: FREE OSS ($0/MO)";
-    } else if (dollarsSaved <= 1200) {
-      const netRoi = ((dollarsSaved - 249) / 249).toFixed(1);
-      if (multipleEl) multipleEl.textContent = `${netRoi}×`;
-      if (planLabelEl) planLabelEl.textContent = "NET ROI (ON TEAM TIER $249)";
-    } else {
-      const netRoi = ((dollarsSaved - 499) / 499).toFixed(1);
-      if (multipleEl) multipleEl.textContent = `${netRoi}×`;
-      if (planLabelEl) planLabelEl.textContent = "NET ROI (ON RUNTIME SHIELD $499)";
-    }
-
-    updateSliderTrack(invocationsSlider);
-    updateSliderTrack(toolsSlider);
-  }
-
-  function updateSliderTrack(slider) {
-    if (!slider) return;
-    const min = parseFloat(slider.min) || 0;
-    const max = parseFloat(slider.max) || 100;
-    const val = Math.min(max, Math.max(min, parseFloat(slider.value) || 0));
-    const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
-    slider.style.background = `linear-gradient(to right, #0ad7e6 0%, #0284c7 ${pct}%, rgba(255,255,255,0.12) ${pct}%, rgba(255,255,255,0.12) 100%)`;
-  }
-
-  if (invocationsSlider) invocationsSlider.addEventListener("input", calculate);
-  if (toolsSlider) toolsSlider.addEventListener("input", calculate);
-  calculate();
-}
-
 // 12. Docs Search & Empty State Filter (docs.html)
 function initDocsSearch() {
   const input = document.getElementById("docs-search-input");
@@ -1437,95 +1118,6 @@ function initDocsSearch() {
     input.value = initialSearch;
   }
   applyFilter(initialSearch);
-}
-
-// 13. Pricing Page Server-Aware Positive-Net-ROI Calculator (pricing.html)
-function initPricingPage() {
-  const callsSlider = document.getElementById("calls-slider");
-  const valSlider = document.getElementById("val-slider");
-  const rateSlider = document.getElementById("rate-slider");
-  const serversSlider = document.getElementById("servers-slider");
-  if (!callsSlider || !valSlider || !rateSlider) return;
-
-  const callsDisplay = document.getElementById("calls-display");
-  const valDisplay = document.getElementById("val-display");
-  const rateDisplay = document.getElementById("rate-display");
-  const serversDisplay = document.getElementById("servers-display");
-
-  const statPrevented = document.getElementById("stat-prevented");
-  const statCapital = document.getElementById("stat-capital");
-  const statTokens = document.getElementById("stat-tokens");
-  const statRoi = document.getElementById("stat-roi");
-  const planRec = document.getElementById("pricing-plan-rec");
-
-  const params = new URLSearchParams(window.location.search);
-  if (params.has("invocations")) {
-    const v = Math.max(0, Math.min(250000, parseInt(params.get("invocations") || "0", 10) || 0));
-    callsSlider.value = String(v);
-  }
-  if (params.has("txn")) {
-    const v = Math.max(0, Math.min(2000, parseInt(params.get("txn") || "0", 10) || 0));
-    valSlider.value = String(v);
-  }
-  if (params.has("servers") && serversSlider) {
-    const v = Math.max(0, Math.min(50, parseInt(params.get("servers") || "0", 10) || 0));
-    serversSlider.value = String(v);
-  }
-
-  function updateRoi() {
-    const rawCalls = parseInt(callsSlider.value, 10);
-    const rawVal = parseInt(valSlider.value, 10);
-    const rawRate = parseFloat(rateSlider.value);
-    const rawServers = serversSlider ? parseInt(serversSlider.value, 10) : 8;
-
-    const calls = Number.isFinite(rawCalls) ? Math.max(0, rawCalls) : 0;
-    const val = Number.isFinite(rawVal) ? Math.max(0, rawVal) : 0;
-    const rate = Number.isFinite(rawRate) ? Math.max(0, rawRate) : 0;
-    const servers = Number.isFinite(rawServers) ? Math.max(0, rawServers) : 0;
-
-    if (callsDisplay) callsDisplay.textContent = calls.toLocaleString();
-    if (valDisplay) valDisplay.textContent = `$${val.toLocaleString()} USD`;
-    if (rateDisplay) rateDisplay.textContent = `${rate.toFixed(1)}%`;
-    if (serversDisplay) serversDisplay.textContent = `${servers} ${servers === 1 ? "Server" : "Servers"}`;
-
-    const prevented = Math.round(calls * (rate / 100));
-    const driftTriageSaved = servers * 65;
-    const capital = (prevented * val) + driftTriageSaved;
-    const tokens = Math.round(calls * 56);
-
-    if (statPrevented) statPrevented.textContent = prevented.toLocaleString();
-    if (statCapital) statCapital.textContent = `$${capital.toLocaleString()}`;
-    if (statTokens) {
-      statTokens.textContent = tokens >= 1000000
-        ? `${(tokens / 1000000).toFixed(1)}M tok`
-        : `${Math.round(tokens / 1000)}k tok`;
-    }
-
-    if (capital <= 249) {
-      if (statRoi) statRoi.textContent = "Free ($0/mo)";
-      if (planRec) {
-        planRec.textContent = "Recommended Tier: Free OSS ($0 / forever) — Positive Net Value";
-      }
-    } else if (capital <= 1500) {
-      const netMult = ((capital - 249) / 249).toFixed(1);
-      if (statRoi) statRoi.textContent = `${netMult}×`;
-      if (planRec) {
-        planRec.textContent = `Recommended Tier: Team ($249 / mo) — +$${(capital - 249).toLocaleString()}/mo Net Savings`;
-      }
-    } else {
-      const netMult = ((capital - 499) / 499).toFixed(1);
-      if (statRoi) statRoi.textContent = `${netMult}×`;
-      if (planRec) {
-        planRec.textContent = `Recommended Tier: Runtime Shield ($499 / mo) — +$${(capital - 499).toLocaleString()}/mo Net Savings`;
-      }
-    }
-  }
-
-  callsSlider.addEventListener("input", updateRoi);
-  valSlider.addEventListener("input", updateRoi);
-  rateSlider.addEventListener("input", updateRoi);
-  if (serversSlider) serversSlider.addEventListener("input", updateRoi);
-  updateRoi();
 }
 
 // 14. State of MCP 2026 Search & Empty State Filter (state-of-mcp.html)

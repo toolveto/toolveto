@@ -727,6 +727,7 @@ describe('ToolVeto CLI Commands', () => {
     const {
       runPlgTelemetryAndUpdateCheck,
       getOrCreateCliState,
+      CLI_VERSION,
       isTelemetryDisabled,
       isUpdateCheckDisabled,
       formatTrivyStyleNotice,
@@ -748,6 +749,7 @@ describe('ToolVeto CLI Commands', () => {
 
     const telemetryPayloads: any[] = [];
     let versionCheckRequests = 0;
+    const mockLatestVersion = '99.0.0';
 
     const mockApi = http.createServer((req, res) => {
       if (req.method === 'GET' && req.url?.startsWith('/api/v1/cli/version-check')) {
@@ -755,10 +757,10 @@ describe('ToolVeto CLI Commands', () => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
-            latestVersion: '0.3.0',
+            latestVersion: mockLatestVersion,
             latestCorpusVersion: 'v1.1',
             sealedCorpusChecksCount: 20,
-            releaseUrl: 'https://github.com/toolveto/toolveto/releases/tag/v0.3.0',
+            releaseUrl: `https://github.com/toolveto/toolveto/releases/tag/v${mockLatestVersion}`,
             upgradeCommand: 'npm i -g toolveto@latest',
           })
         );
@@ -817,13 +819,13 @@ describe('ToolVeto CLI Commands', () => {
 
       assert.strictEqual(versionCheckRequests, 1);
       assert.strictEqual(result.updateAvailable, true);
-      assert.strictEqual(result.latestVersion, '0.3.0');
-      assert.ok(result.noticeText?.includes('v0.2.0 → v0.3.0'));
+      assert.strictEqual(result.latestVersion, mockLatestVersion);
+      assert.ok(result.noticeText?.includes(`v${CLI_VERSION} → v${mockLatestVersion}`));
 
       // 2. Verify ~/.toolveto/cli-state.json persistence
       const { state: persistedState } = getOrCreateCliState(tmpHome);
       assert.strictEqual(persistedState.totalRuns, 1);
-      assert.strictEqual(persistedState.latestKnownVersion, '0.3.0');
+      assert.strictEqual(persistedState.latestKnownVersion, mockLatestVersion);
 
       // 3. Verify Trivy/Grype notice box formatting
       const formatted = formatTrivyStyleNotice({

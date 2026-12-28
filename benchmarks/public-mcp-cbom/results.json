@@ -1,0 +1,600 @@
+{
+  "schemaVersion": "toolveto-public-mcp-cbom-results/v1",
+  "generatedAt": "2026-12-26T00:23:42.467Z",
+  "offline": false,
+  "summary": {
+    "totalEndpoints": 14,
+    "probedEndpoints": 14,
+    "pqcReadyCount": 13,
+    "classicalOnlyCount": 1,
+    "plaintextHttpCount": 0,
+    "oauthDiscoveredCount": 9,
+    "pqcJwtCount": 0,
+    "pqcReadinessPercent": 93
+  },
+  "endpoints": [
+    {
+      "name": "Stripe MCP",
+      "provider": "Stripe",
+      "category": "Payments",
+      "url": "https://mcp.stripe.com",
+      "origin": "https://mcp.stripe.com",
+      "transport": "https-remote",
+      "dataSensitivity": "SENSITIVE",
+      "hndlPriority": "PQC_READY",
+      "reasons": [
+        "Hybrid PQC TLS 1.3 negotiated (X25519MLKEM768)"
+      ],
+      "tls": {
+        "host": "mcp.stripe.com",
+        "port": 443,
+        "probed": true,
+        "tlsVersion": "TLSv1.3",
+        "cipherSuite": "TLS_AES_256_GCM_SHA384",
+        "kemGroup": "X25519MLKEM768",
+        "kemGroupCode": "0x11ec",
+        "pqcKemNegotiated": true,
+        "pqcSymmetricStrong": true,
+        "certKeyAlgorithm": "ECDSA (prime256v1)",
+        "certKeyBits": 256,
+        "certSubject": "*.stripe.com",
+        "certIssuer": "DigiCert, Inc.",
+        "certValidTo": "May  9 23:59:59 2027 GMT",
+        "certIsPostQuantum": false
+      },
+      "oauth": {
+        "probed": true,
+        "signingAlgorithms": [],
+        "pqcJwtSupported": false
+      },
+      "manifestSha256": "2a914574b5a05c0c6371ea9f665c9d73c9c35500f41e2a5a610c17c44d36de16",
+      "reproduceCommand": "npx toolveto@latest cbom https://mcp.stripe.com"
+    },
+    {
+      "name": "PayPal MCP",
+      "provider": "PayPal",
+      "category": "Payments",
+      "url": "https://mcp.paypal.com/mcp",
+      "origin": "https://mcp.paypal.com",
+      "transport": "https-remote",
+      "dataSensitivity": "SENSITIVE",
+      "hndlPriority": "MEDIUM",
+      "reasons": [
+        "Hybrid PQC TLS 1.3 negotiated (X25519MLKEM768)",
+        "OAuth JWKS is classical-only (RS256, ES256) ahead of Q2 2027 PQ-JWT rollout"
+      ],
+      "tls": {
+        "host": "mcp.paypal.com",
+        "port": 443,
+        "probed": true,
+        "tlsVersion": "TLSv1.3",
+        "cipherSuite": "TLS_AES_256_GCM_SHA384",
+        "kemGroup": "X25519MLKEM768",
+        "kemGroupCode": "0x11ec",
+        "pqcKemNegotiated": true,
+        "pqcSymmetricStrong": true,
+        "certKeyAlgorithm": "RSA",
+        "certKeyBits": 2048,
+        "certSubject": "mcp.paypal.com",
+        "certIssuer": "DigiCert Inc",
+        "certValidTo": "Apr 26 23:59:59 2027 GMT",
+        "certIsPostQuantum": false
+      },
+      "oauth": {
+        "probed": true,
+        "issuer": "https://mcp.paypal.com",
+        "signingAlgorithms": [
+          "RS256",
+          "ES256"
+        ],
+        "pqcJwtSupported": false
+      },
+      "manifestSha256": "e2feb35435661de61eb5c7ebea4c710fa7d26bbaf07173aec3fd0dfb6a765622",
+      "reproduceCommand": "npx toolveto@latest cbom https://mcp.paypal.com"
+    },
+    {
+      "name": "GitHub Official MCP",
+      "provider": "GitHub",
+      "category": "Source Code",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "origin": "https://api.githubcopilot.com",
+      "transport": "https-remote",
+      "dataSensitivity": "SENSITIVE",
+      "hndlPriority": "HIGH",
+      "reasons": [
+        "Classical-only TLS 1.3 key exchange (X25519; lacks X25519MLKEM768 hybrid PQC KEM)",
+        "Touches sensitive enterprise data/credentials (high Harvest-Now-Decrypt-Later risk)"
+      ],
+      "tls": {
+        "host": "api.githubcopilot.com",
+        "port": 443,
+        "probed": true,
+        "tlsVersion": "TLSv1.3",
+        "cipherSuite": "TLS_AES_128_GCM_SHA256",
+        "kemGroup": "X25519",
+        "kemGroupCode": "0x001d",
+        "pqcKemNegotiated": false,
+        "pqcSymmetricStrong": false,
+        "certKeyAlgorithm": "RSA",
+        "certKeyBits": 4096,
+        "certSubject": "*.githubcopilot.com",
+        "certIssuer": "Sectigo Limited",
+        "certValidTo": "Feb 23 23:59:59 2027 GMT",
+        "certIsPostQuantum": false
+      },
+      "oauth": {
+        "probed": false,
+        "signingAlgorithms": [],
+        "pqcJwtSupported": false
+      },
+      "manifestSha256": "ca14498f206b8a7683550a62e29cd75bdec3b55219d2be916e518bf568793dbf",
+      "reproduceCommand": "npx toolveto@latest cbom https://api.githubcopilot.com"
+    },
+    {
+      "name": "Cloudflare API MCP",
+      "provider": "Cloudflare",
+      "category": "Infrastructure",
+      "url": "https://mcp.cloudflare.com/mcp",
+      "origin": "https://mcp.cloudflare.com",
+      "transport": "https-remote",
+      "dataSensitivity": "STANDARD",
+      "hndlPriority": "MEDIUM",
+      "reasons": [
+        "Hybrid PQC TLS 1.3 negotiated (X25519MLKEM768)",
+        "OAuth JWKS is classical-only (RS256, ES256) ahead of Q2 2027 PQ-JWT rollout"
+      ],
+      "tls": {
+        "host": "mcp.cloudflare.com",
+        "port": 443,
+        "probed": true,
+        "tlsVersion": "TLSv1.3",
+        "cipherSuite": "TLS_AES_256_GCM_SHA384",
+        "kemGroup": "X25519MLKEM768",
+        "kemGroupCode": "0x11ec",
+        "pqcKemNegotiated": true,
+        "pqcSymmetricStrong": true,
+        "certKeyAlgorithm": "ECDSA (prime256v1)",
+        "certKeyBits": 256,
+        "certSubject": "mcp.cloudflare.com",
+        "certIssuer": "Google Trust Services",
+        "certValidTo": "Feb 23 20:01:01 2027 GMT",
+        "certIsPostQuantum": false
+      },
+      "oauth": {
+        "probed": true,
+        "issuer": "https://mcp.cloudflare.com",
+        "signingAlgorithms": [
+          "RS256",
+          "ES256"
+        ],
+        "pqcJwtSupported": false
+      },
+      "manifestSha256": "ebb587459063ad32859b808d18dded741a978bea368fda2b320da63d4a193199",
+      "reproduceCommand": "npx toolveto@latest cbom https://mcp.cloudflare.com"
+    },
+    {
+      "name": "Supabase MCP",
+      "provider": "Supabase",
+      "category": "Database",
+      "url": "https://mcp.supabase.com/mcp",
+      "origin": "https://mcp.supabase.com",
+      "transport": "https-remote",
+      "dataSensitivity": "SENSITIVE",
+      "hndlPriority": "PQC_READY",
+      "reasons": [
+        "Hybrid PQC TLS 1.3 negotiated (X25519MLKEM768)"
+      ],
+      "tls": {
+        "host": "mcp.supabase.com",
+        "port": 443,
+        "probed": true,
+        "tlsVersion": "TLSv1.3",
+        "cipherSuite": "TLS_AES_256_GCM_SHA384",
+        "kemGroup": "X25519MLKEM768",
+        "kemGroupCode": "0x11ec",
+        "pqcKemNegotiated": true,
+        "pqcSymmetricStrong": true,
+        "certKeyAlgorithm": "ECDSA (prime256v1)",
+        "certKeyBits": 256,
+        "certSubject": "supabase.com",
+        "certIssuer": "Google Trust Services",
+        "certValidTo": "Feb 19 12:24:57 2027 GMT",
+        "certIsPostQuantum": false
+      },
+      "oauth": {
+        "probed": false,
+        "signingAlgorithms": [],
+        "pqcJwtSupported": false
+      },
+      "manifestSha256": "f58f803a15c61d1cfbfa9798f31f798986dcfa16d39cfc25d464be98a9d4e9fb",
+      "reproduceCommand": "npx toolveto@latest cbom https://mcp.supabase.com"
+    },
+    {
+      "name": "Neon Postgres MCP",
+      "provider": "Neon",
+      "category": "Database",
+      "url": "https://mcp.neon.tech/mcp",
+      "origin": "https://mcp.neon.tech",
+      "transport": "https-remote",
+      "dataSensitivity": "SENSITIVE",
+      "hndlPriority": "MEDIUM",
+      "reasons": [
+        "Hybrid PQC TLS 1.3 negotiated (X25519MLKEM768)",
+        "OAuth JWKS is classical-only (RS256, PS256, ES256, EdDSA) ahead of Q2 2027 PQ-JWT rollout"
+      ],
+      "tls": {
+        "host": "mcp.neon.tech",
+        "port": 443,
+        "probed": true,
+        "tlsVersion": "TLSv1.3",
+        "cipherSuite": "TLS_AES_128_GCM_SHA256",
+        "kemGroup": "X25519MLKEM768",
+        "kemGroupCode": "0x11ec",
+        "pqcKemNegotiated": true,
+        "pqcSymmetricStrong": false,
+        "certKeyAlgorithm": "RSA",
+        "certKeyBits": 2048,
+        "certSubject": "mcp.neon.tech",
+        "certIssuer": "Let's Encrypt",
+        "certValidTo": "Feb  1 22:08:45 2027 GMT",
+        "certIsPostQuantum": false
+      },
+      "oauth": {
+        "probed": true,
+        "issuer": "https://mcp.neon.tech",
+        "signingAlgorithms": [
+          "RS256",
+          "PS256",
+          "ES256",
+          "EdDSA"
+        ],
+        "pqcJwtSupported": false
+      },
+      "manifestSha256": "64d61d326777cbaf6077450122386331d79d43b7262af8cae24c91941f29be14",
+      "reproduceCommand": "npx toolveto@latest cbom https://mcp.neon.tech"
+    },
+    {
+      "name": "Vercel MCP",
+      "provider": "Vercel",
+      "category": "Infrastructure",
+      "url": "https://mcp.vercel.com",
+      "origin": "https://mcp.vercel.com",
+      "transport": "https-remote",
+      "dataSensitivity": "STANDARD",
+      "hndlPriority": "MEDIUM",
+      "reasons": [
+        "Hybrid PQC TLS 1.3 negotiated (X25519MLKEM768)",
+        "OAuth JWKS is classical-only (RS256, HS256, HS384, HS512, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512, EdDSA) ahead of Q2 2027 PQ-JWT rollout"
+      ],
+      "tls": {
+        "host": "mcp.vercel.com",
+        "port": 443,
+        "probed": true,
+        "tlsVersion": "TLSv1.3",
+        "cipherSuite": "TLS_AES_128_GCM_SHA256",
+        "kemGroup": "X25519MLKEM768",
+        "kemGroupCode": "0x11ec",
+        "pqcKemNegotiated": true,
+        "pqcSymmetricStrong": false,
+        "certKeyAlgorithm": "RSA",
+        "certKeyBits": 2048,
+        "certSubject": "*.vercel.com",
+        "certIssuer": "Let's Encrypt",
+        "certValidTo": "Feb 25 03:47:19 2027 GMT",
+        "certIsPostQuantum": false
+      },
+      "oauth": {
+        "probed": true,
+        "issuer": "https://vercel.com",
+        "jwksUri": "https://vercel.com/.well-known/jwks",
+        "signingAlgorithms": [
+          "RS256",
+          "HS256",
+          "HS384",
+          "HS512",
+          "RS384",
+          "RS512",
+          "PS256",
+          "PS384",
+          "PS512",
+          "ES256",
+          "ES384",
+          "ES512",
+          "EdDSA"
+        ],
+        "pqcJwtSupported": false
+      },
+      "manifestSha256": "6b7ea134d7f1b7326c73735f4dede2d557b201058c426a7adfd92b23491b586c",
+      "reproduceCommand": "npx toolveto@latest cbom https://mcp.vercel.com"
+    },
+    {
+      "name": "Atlassian MCP",
+      "provider": "Atlassian",
+      "category": "Collaboration",
+      "url": "https://mcp.atlassian.com/v2/mcp",
+      "origin": "https://mcp.atlassian.com",
+      "transport": "https-remote",
+      "dataSensitivity": "STANDARD",
+      "hndlPriority": "PQC_READY",
+      "reasons": [
+        "Hybrid PQC TLS 1.3 negotiated (X25519MLKEM768)"
+      ],
+      "tls": {
+        "host": "mcp.atlassian.com",
+        "port": 443,
+        "probed": true,
+        "tlsVersion": "TLSv1.3",
+        "cipherSuite": "TLS_AES_256_GCM_SHA384",
+        "kemGroup": "X25519MLKEM768",
+        "kemGroupCode": "0x11ec",
+        "pqcKemNegotiated": true,
+        "pqcSymmetricStrong": true,
+        "certKeyAlgorithm": "ECDSA (secp384r1)",
+        "certKeyBits": 384,
+        "certSubject": "*.atlassian.com",
+        "certIssuer": "Amazon",
+        "certValidTo": "Jun 26 22:25:30 2027 GMT",
+        "certIsPostQuantum": false
+      },
+      "oauth": {
+        "probed": true,
+        "issuer": "https://mcp.atlassian.com",
+        "signingAlgorithms": [],
+        "pqcJwtSupported": false
+      },
+      "manifestSha256": "8f451227fff81775c33938e22afa52e7b3a1c30f02411ed6613e632c7d9980ae",
+      "reproduceCommand": "npx toolveto@latest cbom https://mcp.atlassian.com"
+    },
+    {
+      "name": "Linear MCP",
+      "provider": "Linear",
+      "category": "Issue Tracking",
+      "url": "https://mcp.linear.app/mcp",
+      "origin": "https://mcp.linear.app",
+      "transport": "https-remote",
+      "dataSensitivity": "SENSITIVE",
+      "hndlPriority": "MEDIUM",
+      "reasons": [
+        "Hybrid PQC TLS 1.3 negotiated (X25519MLKEM768)",
+        "OAuth JWKS is classical-only (RS256) ahead of Q2 2027 PQ-JWT rollout"
+      ],
+      "tls": {
+        "host": "mcp.linear.app",
+        "port": 443,
+        "probed": true,
+        "tlsVersion": "TLSv1.3",
+        "cipherSuite": "TLS_AES_256_GCM_SHA384",
+        "kemGroup": "X25519MLKEM768",
+        "kemGroupCode": "0x11ec",
+        "pqcKemNegotiated": true,
+        "pqcSymmetricStrong": true,
+        "certKeyAlgorithm": "ECDSA (prime256v1)",
+        "certKeyBits": 256,
+        "certSubject": "linear.app",
+        "certIssuer": "Let's Encrypt",
+        "certValidTo": "Feb 11 14:02:55 2027 GMT",
+        "certIsPostQuantum": false
+      },
+      "oauth": {
+        "probed": true,
+        "issuer": "https://mcp.linear.app",
+        "jwksUri": "https://mcp.linear.app/.well-known/jwks.json",
+        "signingAlgorithms": [
+          "RS256"
+        ],
+        "pqcJwtSupported": false
+      },
+      "manifestSha256": "57e82ce630cccfa5d8155c3a41c960faf63380a5f52037693dded27b52e3b880",
+      "reproduceCommand": "npx toolveto@latest cbom https://mcp.linear.app"
+    },
+    {
+      "name": "Notion MCP",
+      "provider": "Notion",
+      "category": "Knowledge Base",
+      "url": "https://mcp.notion.com/mcp",
+      "origin": "https://mcp.notion.com",
+      "transport": "https-remote",
+      "dataSensitivity": "STANDARD",
+      "hndlPriority": "MEDIUM",
+      "reasons": [
+        "Hybrid PQC TLS 1.3 negotiated (X25519MLKEM768)",
+        "OAuth JWKS is classical-only (RS256, ES256) ahead of Q2 2027 PQ-JWT rollout"
+      ],
+      "tls": {
+        "host": "mcp.notion.com",
+        "port": 443,
+        "probed": true,
+        "tlsVersion": "TLSv1.3",
+        "cipherSuite": "TLS_AES_256_GCM_SHA384",
+        "kemGroup": "X25519MLKEM768",
+        "kemGroupCode": "0x11ec",
+        "pqcKemNegotiated": true,
+        "pqcSymmetricStrong": true,
+        "certKeyAlgorithm": "ECDSA (prime256v1)",
+        "certKeyBits": 256,
+        "certSubject": "notion.com",
+        "certIssuer": "Google Trust Services",
+        "certValidTo": "Jan 31 04:07:52 2027 GMT",
+        "certIsPostQuantum": false
+      },
+      "oauth": {
+        "probed": true,
+        "issuer": "https://mcp.notion.com",
+        "jwksUri": "https://mcp.notion.com/.well-known/jwks.json",
+        "signingAlgorithms": [
+          "RS256",
+          "ES256"
+        ],
+        "pqcJwtSupported": false
+      },
+      "manifestSha256": "8b334cb30275efe1c56d8485cb209e984077da1b43d8d24a88a164b6994410f7",
+      "reproduceCommand": "npx toolveto@latest cbom https://mcp.notion.com"
+    },
+    {
+      "name": "Sentry MCP",
+      "provider": "Sentry",
+      "category": "Observability",
+      "url": "https://mcp.sentry.dev/mcp",
+      "origin": "https://mcp.sentry.dev",
+      "transport": "https-remote",
+      "dataSensitivity": "STANDARD",
+      "hndlPriority": "MEDIUM",
+      "reasons": [
+        "Hybrid PQC TLS 1.3 negotiated (X25519MLKEM768)",
+        "OAuth JWKS is classical-only (RS256, ES256) ahead of Q2 2027 PQ-JWT rollout"
+      ],
+      "tls": {
+        "host": "mcp.sentry.dev",
+        "port": 443,
+        "probed": true,
+        "tlsVersion": "TLSv1.3",
+        "cipherSuite": "TLS_AES_256_GCM_SHA384",
+        "kemGroup": "X25519MLKEM768",
+        "kemGroupCode": "0x11ec",
+        "pqcKemNegotiated": true,
+        "pqcSymmetricStrong": true,
+        "certKeyAlgorithm": "ECDSA (prime256v1)",
+        "certKeyBits": 256,
+        "certSubject": "mcp.sentry.dev",
+        "certIssuer": "Let's Encrypt",
+        "certValidTo": "Feb 16 12:36:53 2027 GMT",
+        "certIsPostQuantum": false
+      },
+      "oauth": {
+        "probed": true,
+        "issuer": "https://mcp.sentry.dev",
+        "signingAlgorithms": [
+          "RS256",
+          "ES256"
+        ],
+        "pqcJwtSupported": false
+      },
+      "manifestSha256": "4d05d89795f9150ddf05041eec5daee1eb0545ec8781b887acb0c845cc3358b1",
+      "reproduceCommand": "npx toolveto@latest cbom https://mcp.sentry.dev"
+    },
+    {
+      "name": "PostHog MCP",
+      "provider": "PostHog",
+      "category": "Analytics",
+      "url": "https://mcp.posthog.com/mcp",
+      "origin": "https://mcp.posthog.com",
+      "transport": "https-remote",
+      "dataSensitivity": "STANDARD",
+      "hndlPriority": "MEDIUM",
+      "reasons": [
+        "Hybrid PQC TLS 1.3 negotiated (X25519MLKEM768)",
+        "OAuth JWKS is classical-only (RS256) ahead of Q2 2027 PQ-JWT rollout"
+      ],
+      "tls": {
+        "host": "mcp.posthog.com",
+        "port": 443,
+        "probed": true,
+        "tlsVersion": "TLSv1.3",
+        "cipherSuite": "TLS_AES_256_GCM_SHA384",
+        "kemGroup": "X25519MLKEM768",
+        "kemGroupCode": "0x11ec",
+        "pqcKemNegotiated": true,
+        "pqcSymmetricStrong": true,
+        "certKeyAlgorithm": "ECDSA (prime256v1)",
+        "certKeyBits": 256,
+        "certSubject": "posthog.com",
+        "certIssuer": "Google Trust Services",
+        "certValidTo": "Jan 26 22:23:57 2027 GMT",
+        "certIsPostQuantum": false
+      },
+      "oauth": {
+        "probed": true,
+        "issuer": "https://oauth.posthog.com",
+        "jwksUri": "https://oauth.posthog.com/.well-known/jwks.json",
+        "signingAlgorithms": [
+          "RS256"
+        ],
+        "pqcJwtSupported": false
+      },
+      "manifestSha256": "8f244cd4e3e1bcdc44a3d04c53eb282714b2e3e02145e1579b20f4aa5ae30bf7",
+      "reproduceCommand": "npx toolveto@latest cbom https://mcp.posthog.com"
+    },
+    {
+      "name": "Figma MCP",
+      "provider": "Figma",
+      "category": "Design",
+      "url": "https://mcp.figma.com/mcp",
+      "origin": "https://mcp.figma.com",
+      "transport": "https-remote",
+      "dataSensitivity": "STANDARD",
+      "hndlPriority": "MEDIUM",
+      "reasons": [
+        "Hybrid PQC TLS 1.3 negotiated (X25519MLKEM768)",
+        "Cipher 'TLS_AES_128_GCM_SHA256' uses 128-bit symmetric encryption (CNSA 2.0 prefers AES-256-GCM)"
+      ],
+      "tls": {
+        "host": "mcp.figma.com",
+        "port": 443,
+        "probed": true,
+        "tlsVersion": "TLSv1.3",
+        "cipherSuite": "TLS_AES_128_GCM_SHA256",
+        "kemGroup": "X25519MLKEM768",
+        "kemGroupCode": "0x11ec",
+        "pqcKemNegotiated": true,
+        "pqcSymmetricStrong": false,
+        "certKeyAlgorithm": "ECDSA (secp384r1)",
+        "certKeyBits": 384,
+        "certSubject": "*.figma.com",
+        "certIssuer": "Amazon",
+        "certValidTo": "Jun 20 18:51:01 2027 GMT",
+        "certIsPostQuantum": false
+      },
+      "oauth": {
+        "probed": true,
+        "issuer": "https://api.figma.com",
+        "signingAlgorithms": [],
+        "pqcJwtSupported": false
+      },
+      "manifestSha256": "e4fc454aedc95a7d8e8b02d456955b655685ad1b112378a7ccf9fefa0d4cc572",
+      "reproduceCommand": "npx toolveto@latest cbom https://mcp.figma.com"
+    },
+    {
+      "name": "Hugging Face MCP",
+      "provider": "Hugging Face",
+      "category": "AI Hub",
+      "url": "https://huggingface.co/mcp",
+      "origin": "https://huggingface.co",
+      "transport": "https-remote",
+      "dataSensitivity": "STANDARD",
+      "hndlPriority": "MEDIUM",
+      "reasons": [
+        "Hybrid PQC TLS 1.3 negotiated (X25519MLKEM768)",
+        "OAuth JWKS is classical-only (RS256, RSA) ahead of Q2 2027 PQ-JWT rollout"
+      ],
+      "tls": {
+        "host": "huggingface.co",
+        "port": 443,
+        "probed": true,
+        "tlsVersion": "TLSv1.3",
+        "cipherSuite": "TLS_AES_128_GCM_SHA256",
+        "kemGroup": "X25519MLKEM768",
+        "kemGroupCode": "0x11ec",
+        "pqcKemNegotiated": true,
+        "pqcSymmetricStrong": false,
+        "certKeyAlgorithm": "RSA",
+        "certKeyBits": 2048,
+        "certSubject": "huggingface.co",
+        "certIssuer": "Amazon",
+        "certValidTo": "Feb 27 23:59:59 2027 GMT",
+        "certIsPostQuantum": false
+      },
+      "oauth": {
+        "probed": true,
+        "issuer": "https://huggingface.co",
+        "jwksUri": "https://huggingface.co/oauth/jwks",
+        "signingAlgorithms": [
+          "RS256",
+          "RSA"
+        ],
+        "pqcJwtSupported": false
+      },
+      "manifestSha256": "6a853c9f4aad644be916219183c7a1391c130a1f8c5a023d43445c46d998e1c9",
+      "reproduceCommand": "npx toolveto@latest cbom https://huggingface.co"
+    }
+  ]
+}

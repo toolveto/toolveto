@@ -123,14 +123,67 @@ function splitTopLevelArgs(body: string): string[] {
 
 function stripQuotes(expr: string): string | undefined {
   const trimmed = expr.trim();
+  if (!trimmed) return undefined;
   if (
     (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
     (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
     (trimmed.startsWith('`') && trimmed.endsWith('`'))
   ) {
-    return trimmed.slice(1, -1);
+    // Check if this is a single literal or a concatenation like `"a" + "b"`
+    let quote = trimmed[0]!;
+    let escaped = false;
+    let firstClose = -1;
+    for (let i = 1; i < trimmed.length; i++) {
+      const ch = trimmed[i]!;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === quote) {
+        firstClose = i;
+        break;
+      }
+    }
+    if (firstClose === trimmed.length - 1) {
+      return trimmed.slice(1, -1);
+    }
   }
-  return undefined;
+
+  // Handle pure string literal concatenations: "part 1" + "part 2"
+  const parts: string[] = [];
+  let i = 0;
+  while (i < trimmed.length) {
+    while (i < trimmed.length && /\s/.test(trimmed[i]!)) i++;
+    if (i >= trimmed.length) break;
+    const q = trimmed[i]!;
+    if (q !== '"' && q !== "'" && q !== '`') return undefined;
+    i++;
+    let buf = '';
+    let closed = false;
+    let esc = false;
+    while (i < trimmed.length) {
+      const ch = trimmed[i]!;
+      i++;
+      if (esc) {
+        buf += ch === 'n' ? '\n' : ch === 't' ? '\t' : ch;
+        esc = false;
+      } else if (ch === '\\') {
+        esc = true;
+      } else if (ch === q) {
+        closed = true;
+        break;
+      } else {
+        buf += ch;
+      }
+    }
+    if (!closed) return undefined;
+    parts.push(buf);
+    while (i < trimmed.length && /\s/.test(trimmed[i]!)) i++;
+    if (i >= trimmed.length) break;
+    if (trimmed[i] !== '+') return undefined;
+    i++;
+  }
+  return parts.length > 0 ? parts.join('') : undefined;
 }
 
 function extractTopLevelPairs(objBody: string): Map<string, string> {
@@ -219,6 +272,16 @@ function parseZodExprToJsonSchema(expr: string): { schema: Record<string, any>; 
 
 function parseJsSchemaLiteral(expr: string): Record<string, any> {
   const trimmed = expr.trim();
+  if (/^z\.object\s*\(/.test(trimmed)) {
+    const zBalanced = extractBalancedDelim(trimmed, trimmed.indexOf('('), '(', ')');
+    if (zBalanced && zBalanced.content.trim().startsWith('{')) {
+      const parsed = parseZodShapeToSchema(zBalanced.content.trim().slice(1, -1));
+      if (/\.strict\s*\(/.test(trimmed.slice(zBalanced.endIndex + 1))) {
+        parsed.additionalProperties = false;
+      }
+      return parsed;
+    }
+  }
   if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) {
     return { type: 'object', properties: {} };
   }
@@ -381,6 +444,71 @@ export function parseTypeScriptSourceForTools(
 
   // 1. server.tool(...) / mcp.tool(...) / server.registerTool(...)
   const callRe = /\b([A-Za-z_$][\w$]*)\.(tool|registerTool)\s*\(/g;
+  const localStrings = new Map<string, string>();
+  const localObjects = new Map<string, string>();
+  const localZodSchemas = new Map<string, string>();
+
+  if (/\.(?:tool|registerTool)\s*\(/.test(source)) {
+    const strDeclRe = /(?:^|\n)\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=]+)?=\s*(["'`][^;\n]*)/g;
+    let dm: RegExpExecArray | null;
+    while ((dm = strDeclRe.exec(source)) !== null) {
+      const ident = dm[1]!;
+      const val = stripQuotes(dm[2]!.trim());
+      if (val !== undefined && !localStrings.has(ident)) {
+        localStrings.set(ident, val);
+      }
+    }
+
+    const objDeclRe = /(?:^|\n)\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=]+)?=\s*\{/g;
+    while ((dm = objDeclRe.exec(source)) !== null) {
+      const ident = dm[1]!;
+      const braceIdx = dm.index + dm[0].length - 1;
+      const bal = extractBalancedDelim(source, braceIdx, '{', '}');
+      if (bal && !localObjects.has(ident)) {
+        localObjects.set(ident, `{${bal.content}}`);
+      }
+    }
+
+    const zodDeclRe = /(?:^|\n)\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::\s*[^=]+)?=\s*z\.object\s*\(/g;
+    while ((dm = zodDeclRe.exec(source)) !== null) {
+      const ident = dm[1]!;
+      const parenIdx = dm.index + dm[0].length - 1;
+      const bal = extractBalancedDelim(source, parenIdx, '(', ')');
+      if (bal && !localZodSchemas.has(ident)) {
+        const tail = source.slice(bal.endIndex + 1, bal.endIndex + 40);
+        const strictSuffix = /^\s*\.strict\s*\(\s*\)/.test(tail) ? '.strict()' : '';
+        localZodSchemas.set(ident, `z.object(${bal.content})${strictSuffix}`);
+      }
+    }
+  }
+
+  const resolveStringExpr = (expr?: string): string | undefined => {
+    if (!expr) return undefined;
+    const direct = stripQuotes(expr);
+    if (direct !== undefined) return direct;
+    const trimmed = expr.trim();
+    return /^[A-Za-z_$][\w$]*$/.test(trimmed) ? localStrings.get(trimmed) : undefined;
+  };
+
+  const resolveObjectExpr = (expr?: string): string | undefined => {
+    if (!expr) return undefined;
+    const trimmed = expr.trim();
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) return trimmed;
+    return /^[A-Za-z_$][\w$]*$/.test(trimmed) ? localObjects.get(trimmed) : undefined;
+  };
+
+  const resolveSchemaExpr = (expr?: string): Record<string, any> | undefined => {
+    if (!expr) return undefined;
+    const trimmed = expr.trim();
+    if (/^[A-Za-z_$][\w$]*$/.test(trimmed)) {
+      const zodExpr = localZodSchemas.get(trimmed);
+      if (zodExpr) return parseJsSchemaLiteral(zodExpr);
+      const objExpr = localObjects.get(trimmed);
+      if (objExpr) return parseJsSchemaLiteral(objExpr);
+    }
+    return parseJsSchemaLiteral(trimmed);
+  };
+
   let match: RegExpExecArray | null;
   while ((match = callRe.exec(source)) !== null) {
     const openParen = match.index + match[0].length - 1;
@@ -389,18 +517,21 @@ export function parseTypeScriptSourceForTools(
 
     const method = match[2];
     const args = splitTopLevelArgs(balanced.content);
-    const toolName = args[0] ? stripQuotes(args[0]) : undefined;
+    const toolName = resolveStringExpr(args[0]);
     if (!toolName) continue;
 
     const line = lineNumberAt(source, match.index);
-    if (method === 'registerTool' && args[1]?.trim().startsWith('{')) {
-      const cfgPairs = extractTopLevelPairs(args[1].trim().slice(1, -1));
-      const description = stripQuotes(cfgPairs.get('description') || '') || stripQuotes(cfgPairs.get('title') || '');
+    const resolvedCfgObj = method === 'registerTool' ? resolveObjectExpr(args[1]) : undefined;
+    if (method === 'registerTool' && resolvedCfgObj) {
+      const cfgPairs = extractTopLevelPairs(resolvedCfgObj.slice(1, -1));
+      const description =
+        resolveStringExpr(cfgPairs.get('description')) || resolveStringExpr(cfgPairs.get('title'));
       const rawInput = cfgPairs.get('inputSchema');
-      const inputSchema = rawInput ? parseJsSchemaLiteral(rawInput) : { type: 'object', properties: {} };
+      const inputSchema = (rawInput ? resolveSchemaExpr(rawInput) : undefined) || { type: 'object', properties: {} };
       const rawOutput = cfgPairs.get('outputSchema');
-      const outputSchema = rawOutput ? parseJsSchemaLiteral(rawOutput) : undefined;
-      const annotations = parseAnnotationsObjectLiteral(cfgPairs.get('annotations'));
+      const outputSchema = rawOutput ? resolveSchemaExpr(rawOutput) : undefined;
+      const rawAnnotations = cfgPairs.get('annotations');
+      const annotations = parseAnnotationsObjectLiteral(resolveObjectExpr(rawAnnotations) || rawAnnotations);
 
       pushUnique({
         name: toolName,
@@ -424,20 +555,21 @@ export function parseTypeScriptSourceForTools(
 
     for (let idx = 1; idx < args.length; idx++) {
       const arg = args[idx]!.trim();
-      const str = stripQuotes(arg);
+      const str = resolveStringExpr(arg);
       if (str !== undefined && !description) {
         description = str;
-      } else if (arg.startsWith('z.object(')) {
-        const zBalanced = extractBalancedDelim(arg, arg.indexOf('('), '(', ')');
-        if (zBalanced && zBalanced.content.trim().startsWith('{')) {
-          inputSchema = parseZodShapeToSchema(zBalanced.content.trim().slice(1, -1));
-        }
-      } else if (arg.startsWith('{') && arg.endsWith('}')) {
-        const pairs = extractTopLevelPairs(arg.slice(1, -1));
-        if (pairs.has('readOnlyHint') || pairs.has('destructiveHint') || pairs.has('idempotentHint') || pairs.has('openWorldHint')) {
-          annotations = parseAnnotationsObjectLiteral(arg);
-        } else {
-          inputSchema = parseJsSchemaLiteral(arg);
+      } else if (arg.startsWith('z.object(') || localZodSchemas.has(arg)) {
+        const resolved = resolveSchemaExpr(arg);
+        if (resolved) inputSchema = resolved;
+      } else {
+        const objArg = resolveObjectExpr(arg);
+        if (objArg) {
+          const pairs = extractTopLevelPairs(objArg.slice(1, -1));
+          if (pairs.has('readOnlyHint') || pairs.has('destructiveHint') || pairs.has('idempotentHint') || pairs.has('openWorldHint')) {
+            annotations = parseAnnotationsObjectLiteral(objArg);
+          } else {
+            inputSchema = parseJsSchemaLiteral(objArg);
+          }
         }
       }
     }
@@ -607,15 +739,77 @@ export function parsePythonSourceForTools(source: string, filePath = 'server.py'
     return { properties, required };
   };
 
-  // 1. Decorated MCP / FastMCP / Gradio @gr.mcp.tool / NVIDIA NeMo @register_function handlers
-  const decoRe =
-    /@(?:[A-Za-z_][\w.]*\.tool|register_function|register_tool)\s*(?:\(([^)]*)\))?\s*(?:\r?\n\s*@[A-Za-z_][\w.]*(?:\([^)]*\))?)*\s*\r?\n\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/g;
+  const resolvePythonStringConst = (ident: string): string | undefined => {
+    const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const tripleRe = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*=\\s*(?:r|f|u)?(?:"""([\\s\\S]*?)"""|'''([\\s\\S]*?)''')`);
+    const tripleM = tripleRe.exec(source);
+    if (tripleM) {
+      return (tripleM[1] ?? tripleM[2] ?? '').trim().replace(/\s+/g, ' ');
+    }
+    const assignRe = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*=\\s*\\(`);
+    const assignM = assignRe.exec(source);
+    if (assignM) {
+      const parenStart = assignM.index + assignM[0].length - 1;
+      const balanced = extractBalancedDelim(source, parenStart, '(', ')', true);
+      if (balanced) {
+        const parts: string[] = [];
+        const litRe = /(?:r|f|u)?(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')/g;
+        let lm: RegExpExecArray | null;
+        while ((lm = litRe.exec(balanced.content)) !== null) {
+          parts.push((lm[1] ?? lm[2] ?? '').replace(/\\n/g, ' ').replace(/\\t/g, ' '));
+        }
+        if (parts.length > 0) return parts.join('').trim().replace(/\s+/g, ' ');
+      }
+    }
+    const singleRe = new RegExp(`(?:^|\\n)\\s*${escaped}\\s*=\\s*(?:r|f|u)?(?:"((?:\\\\.|[^"\\\\])*)"|'((?:\\\\.|[^'\\\\])*)')`);
+    const singleM = singleRe.exec(source);
+    if (singleM) {
+      return (singleM[1] ?? singleM[2] ?? '').trim().replace(/\s+/g, ' ');
+    }
+    return undefined;
+  };
+
+  // 1. Decorated MCP / FastMCP / MCPServer / Gradio @gr.mcp.tool / NVIDIA NeMo @register_function handlers
+  const decoStartRe = /@(?:[A-Za-z_][\w.]*\.tool|register_function|register_tool)\b/g;
   let match: RegExpExecArray | null;
 
-  while ((match = decoRe.exec(source)) !== null) {
-    const decoratorArgs = match[1] || '';
-    const fnName = match[2]!;
-    const paramsOpen = match.index + match[0].length - 1;
+  while ((match = decoStartRe.exec(source)) !== null) {
+    let cursor = match.index + match[0].length;
+    while (cursor < source.length && /[ \t]/.test(source[cursor]!)) cursor++;
+
+    let decoratorArgs = '';
+    if (source[cursor] === '(') {
+      const balancedDeco = extractBalancedDelim(source, cursor, '(', ')', true);
+      if (!balancedDeco) continue;
+      decoratorArgs = balancedDeco.content;
+      cursor = balancedDeco.endIndex + 1;
+    }
+
+    // Advance past trailing whitespace, `# comments`, blank lines, and stacked decorators before `def`
+    while (cursor < source.length) {
+      while (cursor < source.length && /[ \t\r\n]/.test(source[cursor]!)) cursor++;
+      if (source[cursor] === '#') {
+        while (cursor < source.length && source[cursor] !== '\n') cursor++;
+        continue;
+      }
+      if (source[cursor] === '@') {
+        cursor++;
+        while (cursor < source.length && /[A-Za-z0-9_.]/.test(source[cursor]!)) cursor++;
+        while (cursor < source.length && /[ \t]/.test(source[cursor]!)) cursor++;
+        if (source[cursor] === '(') {
+          const otherDeco = extractBalancedDelim(source, cursor, '(', ')', true);
+          if (!otherDeco) break;
+          cursor = otherDeco.endIndex + 1;
+        }
+        continue;
+      }
+      break;
+    }
+
+    const defMatch = /^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/.exec(source.slice(cursor));
+    if (!defMatch) continue;
+    const fnName = defMatch[1]!;
+    const paramsOpen = cursor + defMatch[0].length - 1;
     const balancedParams = extractBalancedDelim(source, paramsOpen, '(', ')', true);
     if (!balancedParams) continue;
 
@@ -623,8 +817,16 @@ export function parsePythonSourceForTools(source: string, filePath = 'server.py'
     const docMatch = afterParams.match(/^\s*(?:->[^:]+)?:\s*\r?\n\s*(?:"""([\s\S]*?)"""|'''([\s\S]*?)''')/);
     const docstring = (docMatch?.[1] || docMatch?.[2] || '').trim().replace(/\s+/g, ' ');
 
-    const decNameMatch = decoratorArgs.match(/name\s*=\s*(['"])([^'"]+)\1/);
-    const decDescMatch = decoratorArgs.match(/description\s*=\s*(['"])([^'"]+)\1/);
+    const decNameMatch = decoratorArgs.match(/\bname\s*=\s*(['"])([^'"]+)\1/);
+    const decDescLitMatch = decoratorArgs.match(/\bdescription\s*=\s*(?:"""([\s\S]*?)"""|'''([\s\S]*?)'''|(['"])([^'"]+)\3)/);
+    let decDesc = (decDescLitMatch?.[1] || decDescLitMatch?.[2] || decDescLitMatch?.[4] || '').trim().replace(/\s+/g, ' ');
+    if (!decDesc) {
+      const decDescIdent = decoratorArgs.match(/\bdescription\s*=\s*([A-Z_][A-Z0-9_]*)\b/);
+      if (decDescIdent?.[1]) {
+        decDesc = resolvePythonStringConst(decDescIdent[1]) || '';
+      }
+    }
+
     const toolName = decNameMatch?.[2] || fnName;
     if (seen.has(toolName)) continue;
     seen.add(toolName);
@@ -632,10 +834,10 @@ export function parsePythonSourceForTools(source: string, filePath = 'server.py'
     const { properties, required } = parsePythonParams(balancedParams.content);
 
     const annotations: McpToolAnnotations = {};
-    const ro = decoratorArgs.match(/readOnlyHint\s*[:=]\s*(True|False)/);
-    const dest = decoratorArgs.match(/destructiveHint\s*[:=]\s*(True|False)/);
-    const idemp = decoratorArgs.match(/idempotentHint\s*[:=]\s*(True|False)/);
-    const ow = decoratorArgs.match(/openWorldHint\s*[:=]\s*(True|False)/);
+    const ro = decoratorArgs.match(/(?:readOnlyHint|read_only_hint)\s*[:=]\s*(True|False)/);
+    const dest = decoratorArgs.match(/(?:destructiveHint|destructive_hint)\s*[:=]\s*(True|False)/);
+    const idemp = decoratorArgs.match(/(?:idempotentHint|idempotent_hint)\s*[:=]\s*(True|False)/);
+    const ow = decoratorArgs.match(/(?:openWorldHint|open_world_hint)\s*[:=]\s*(True|False)/);
     if (ro) annotations.readOnlyHint = ro[1] === 'True';
     if (dest) annotations.destructiveHint = dest[1] === 'True';
     if (idemp) annotations.idempotentHint = idemp[1] === 'True';
@@ -643,7 +845,7 @@ export function parsePythonSourceForTools(source: string, filePath = 'server.py'
 
     tools.push({
       name: toolName,
-      description: decDescMatch?.[2] || docstring || undefined,
+      description: decDesc || docstring || undefined,
       inputSchema: { type: 'object', properties, ...(required.length > 0 ? { required } : {}) },
       ...(Object.keys(annotations).length > 0 ? { annotations, ...annotations } : {}),
       sourceLocation: { file: filePath, line: lineNumberAt(source, match.index), language: 'python' },
@@ -924,7 +1126,7 @@ export function extractSourceContextFromDir(targetPath: string): {
     }
     const visitedDirs = new Set<string>([realTargetRoot]);
 
-    const walk = (dir: string) => {
+    const walk = (dir: string, allowBuildDirs: boolean) => {
       if (sourceFiles.length >= MAX_SOURCE_FILES) return;
       let entries: fs.Dirent[];
       try {
@@ -934,7 +1136,11 @@ export function extractSourceContextFromDir(targetPath: string): {
       }
       for (const entry of entries) {
         if (sourceFiles.length >= MAX_SOURCE_FILES) break;
-        if (IGNORED_DIRS.has(entry.name)) continue;
+        if (IGNORED_DIRS.has(entry.name)) {
+          if (!(allowBuildDirs && (entry.name === 'dist' || entry.name === 'build'))) {
+            continue;
+          }
+        }
         if (entry.isSymbolicLink()) continue;
         const full = path.join(dir, entry.name);
         let realFull: string;
@@ -949,13 +1155,17 @@ export function extractSourceContextFromDir(targetPath: string): {
         if (entry.isDirectory()) {
           if (visitedDirs.has(realFull)) continue;
           visitedDirs.add(realFull);
-          walk(full);
+          walk(full, allowBuildDirs);
         } else if (entry.isFile()) {
           collectFile(realFull, path.relative(targetPath, full));
         }
       }
     };
-    walk(targetPath);
+    walk(targetPath, false);
+    // Compiled/published npm packages ship only dist/ or build/ without src/
+    if (tools.length === 0 && sourceFiles.length === 0) {
+      walk(targetPath, true);
+    }
   }
 
   let hasStdio = false;

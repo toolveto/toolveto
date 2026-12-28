@@ -14,6 +14,13 @@ import { isOpenApiDocument, extractToolsFromOpenApi, parseOpenApiYaml } from './
 import { isA2aAgentCard, extractToolsFromA2aAgentCard } from './adapters/a2a.js';
 import { extractPythonAgentSdkTools, extractTsAgentSdkTools } from './adapters/agent-sdk.js';
 import { extractWebMcpToolsFromSource } from './adapters/webmcp.js';
+import { isNpmTarget, fetchAndExtractNpmPackage } from './npm-scanner.js';
+import {
+  isPypiTarget,
+  isGithubTarget,
+  fetchAndExtractPypiPackage,
+  fetchAndExtractGithubRepo,
+} from './remote-registry-scanner.js';
 
 export interface DiscoverToolsOptions {
   timeoutMs?: number;
@@ -21,6 +28,10 @@ export interface DiscoverToolsOptions {
   demo?: boolean;
   keepClientOpen?: boolean;
   demoFallbackTools?: McpToolDefinition[];
+  registryUrl?: string;
+  pypiUrl?: string;
+  githubApiUrl?: string;
+  githubToken?: string;
 }
 
 export interface DiscoveredToolsResult {
@@ -30,6 +41,7 @@ export interface DiscoveredToolsResult {
   resourceTemplates?: McpResourceTemplateDefinition[];
   prompts?: McpPromptDefinition[];
   transportMode?: 'stdio' | 'http' | 'sse' | 'dual' | 'unknown';
+  resolvedTargetDisplay?: string;
 }
 
 const BLOCKED_DISCOVERY_LOADER_ENV_VARS = new Set([
@@ -517,6 +529,77 @@ export async function discoverToolsFromTarget(
   let client: McpClient | null = null;
 
   try {
+    // 0. Zero-clone npm:<package>[@version] target (strictly static, zero execution)
+    if (isNpmTarget(normalizedTarget)) {
+      const fetched = await fetchAndExtractNpmPackage(normalizedTarget, {
+        registryUrl: options.registryUrl,
+        timeoutMs,
+      });
+      try {
+        const inner = await discoverToolsFromTarget(fetched.extractedDir, {
+          ...options,
+          allowExec: false,
+          keepClientOpen: false,
+        });
+        return {
+          ...inner,
+          client: null,
+          resolvedTargetDisplay: `npm:${fetched.name}@${fetched.version}`,
+        };
+      } finally {
+        fetched.cleanup();
+      }
+    }
+
+    // 0b. Zero-clone pypi:<package>[@version] target (strictly static, zero execution)
+    if (isPypiTarget(normalizedTarget)) {
+      const fetched = await fetchAndExtractPypiPackage(normalizedTarget, {
+        pypiUrl: options.pypiUrl,
+        timeoutMs,
+      });
+      try {
+        const inner = await discoverToolsFromTarget(fetched.extractedDir, {
+          ...options,
+          allowExec: false,
+          keepClientOpen: false,
+        });
+        return {
+          ...inner,
+          client: null,
+          resolvedTargetDisplay: `pypi:${fetched.name}@${fetched.version}`,
+        };
+      } finally {
+        fetched.cleanup();
+      }
+    }
+
+    // 0c. Zero-clone github:<owner>/<repo>[@ref][/<subpath>] target (strictly static, zero execution)
+    if (isGithubTarget(normalizedTarget)) {
+      const fetched = await fetchAndExtractGithubRepo(normalizedTarget, {
+        githubApiUrl: options.githubApiUrl,
+        githubToken: options.githubToken,
+        timeoutMs,
+      });
+      try {
+        const inner = await discoverToolsFromTarget(fetched.extractedDir, {
+          ...options,
+          allowExec: false,
+          keepClientOpen: false,
+        });
+        const display =
+          `github:${fetched.owner}/${fetched.repo}` +
+          (fetched.ref ? `@${fetched.ref}` : '') +
+          (fetched.subpath ? `/${fetched.subpath}` : '');
+        return {
+          ...inner,
+          client: null,
+          resolvedTargetDisplay: display,
+        };
+      } finally {
+        fetched.cleanup();
+      }
+    }
+
     // 1. Remote Streamable HTTP MCP Server
     if (normalizedTarget && (normalizedTarget.startsWith('http://') || normalizedTarget.startsWith('https://'))) {
       const httpClient = new HttpMcpClient({
