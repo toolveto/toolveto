@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:808d29d2-fbfc-4027-9cf4-9d4931086991",
+  "serialNumber": "urn:uuid:3c477ec0-4a68-43f3-af38-6738a3c35471",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-26T00:23:42.467Z",
+    "timestamp": "2026-12-29T15:27:43.281Z",
     "tools": {
       "components": [
         {
@@ -365,7 +365,7 @@
         "certificateProperties": {
           "subjectName": "mcp.cloudflare.com",
           "issuerName": "Google Trust Services",
-          "notValidAfter": "Feb 23 20:01:01 2027 GMT"
+          "notValidAfter": "Feb 25 02:30:33 2027 GMT"
         },
         "algorithmProperties": {
           "primitive": "signature",
@@ -1079,13 +1079,13 @@
     {
       "type": "cryptographic-asset",
       "bom-ref": "mcp-12-PostHog_MCP-cert",
-      "name": "https://mcp.posthog.com X.509 Certificate (ECDSA (prime256v1)-256)",
+      "name": "https://mcp.posthog.com X.509 Certificate (ECDSA (secp384r1)-384)",
       "cryptoProperties": {
         "assetType": "certificate",
         "certificateProperties": {
           "subjectName": "posthog.com",
           "issuerName": "Google Trust Services",
-          "notValidAfter": "Jan 26 22:23:57 2027 GMT"
+          "notValidAfter": "Feb 24 21:04:28 2027 GMT"
         },
         "algorithmProperties": {
           "primitive": "signature",
@@ -1099,11 +1099,11 @@
         },
         {
           "name": "toolveto:certKeyAlgorithm",
-          "value": "ECDSA (prime256v1)"
+          "value": "ECDSA (secp384r1)"
         },
         {
           "name": "toolveto:certKeyBits",
-          "value": "256"
+          "value": "384"
         }
       ]
     },

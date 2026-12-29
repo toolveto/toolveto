@@ -2,7 +2,7 @@
 
 *An Open, Independently Reproducible TLS 1.3 (`X25519MLKEM768`) & OAuth JWKS Cryptographic Bill of Materials Benchmark*
 
-- **Generated (UTC):** `2026-12-26T00:23:42.467Z`
+- **Generated (UTC):** `2026-12-29T15:27:43.281Z`
 - **Mode:** `LIVE_PROBE` (non-destructive TLS 1.3 ClientHello + `.well-known` JWKS discovery; zero credentials, zero tool mutations)
 - **Standard:** CycloneDX 1.6 CBOM (`cbom.cdx.json`) · NIST FIPS 203 (ML-KEM) / FIPS 204 (ML-DSA)
 - **Reproduce Any Row:** `npx toolveto@latest cbom <endpoint-url>`
@@ -33,7 +33,7 @@
 | **Linear MCP** | Issue Tracking | `https://mcp.linear.app` | TLSv1.3 / `X25519MLKEM768` | ECDSA (prime256v1)-256 | `RS256` | 🟢 PQC Hybrid | **MEDIUM** |
 | **Notion MCP** | Knowledge Base | `https://mcp.notion.com` | TLSv1.3 / `X25519MLKEM768` | ECDSA (prime256v1)-256 | `RS256, ES256` | 🟢 PQC Hybrid | **MEDIUM** |
 | **Sentry MCP** | Observability | `https://mcp.sentry.dev` | TLSv1.3 / `X25519MLKEM768` | ECDSA (prime256v1)-256 | `RS256, ES256` | 🟢 PQC Hybrid | **MEDIUM** |
-| **PostHog MCP** | Analytics | `https://mcp.posthog.com` | TLSv1.3 / `X25519MLKEM768` | ECDSA (prime256v1)-256 | `RS256` | 🟢 PQC Hybrid | **MEDIUM** |
+| **PostHog MCP** | Analytics | `https://mcp.posthog.com` | TLSv1.3 / `X25519MLKEM768` | ECDSA (secp384r1)-384 | `RS256` | 🟢 PQC Hybrid | **MEDIUM** |
 | **Figma MCP** | Design | `https://mcp.figma.com` | TLSv1.3 / `X25519MLKEM768` | ECDSA (secp384r1)-384 | — | 🟢 PQC Hybrid | **MEDIUM** |
 | **Hugging Face MCP** | AI Hub | `https://huggingface.co` | TLSv1.3 / `X25519MLKEM768` | RSA-2048 | `RS256, RSA` | 🟢 PQC Hybrid | **MEDIUM** |
 
