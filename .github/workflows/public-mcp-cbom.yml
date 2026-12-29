@@ -30,18 +30,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.5.2
+        uses: pnpm/action-setup@v6
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: pnpm
+          cache: 'pnpm'
 
       - name: Install Dependencies & Build Core/CLI
         run: |
@@ -93,7 +91,7 @@ jobs:
           '
 
       - name: Upload CycloneDX 1.6 CBOM & Report Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: public-mcp-cbom-pulse
           path: |
@@ -106,6 +104,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           BRANCH="chore/cbom-pulse-auto"
           git config user.name "toolveto-cbom-bot[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -116,11 +115,33 @@ jobs:
             exit 0
           fi
           git commit -m "chore(cbom): update weekly live public MCP Post-Quantum CBOM posture"
+          # Fetch existing remote tracking ref first so --force-with-lease succeeds on shallow clones
+          git fetch origin "$BRANCH" 2>/dev/null || true
           git push --force-with-lease origin "$BRANCH"
           if ! gh pr view "$BRANCH" >/dev/null 2>&1; then
-            gh pr create \
+            PR_ERR=$(mktemp)
+            if ! gh pr create \
               --base main \
               --head "$BRANCH" \
               --title "chore(cbom): update live public MCP Post-Quantum CBOM posture" \
-              --body "Automated weekly CycloneDX 1.6 Post-Quantum CBOM probe across the public hosted remote MCP benchmark endpoints (\`scripts/scan-public-mcp-cbom.mjs\`). Review \`benchmarks/public-mcp-cbom/STATE_OF_MCP_CRYPTO_CBOM_2026.md\` for TLS 1.3 \`X25519MLKEM768\` and OAuth JWKS \`ML-DSA\` changes."
+              --body "Automated weekly CycloneDX 1.6 Post-Quantum CBOM probe across the public hosted remote MCP benchmark endpoints (\`scripts/scan-public-mcp-cbom.mjs\`). Review \`benchmarks/public-mcp-cbom/STATE_OF_MCP_CRYPTO_CBOM_2026.md\` for TLS 1.3 \`X25519MLKEM768\` and OAuth JWKS \`ML-DSA\` changes." 2>"$PR_ERR"; then
+              if grep -qi "not permitted to create or approve pull requests" "$PR_ERR"; then
+                COMPARE_URL="https://github.com/${GITHUB_REPOSITORY}/compare/main...${BRANCH}?expand=1"
+                echo "::notice::Pushed updated CBOM branch '${BRANCH}'. GitHub Actions PR creation is disabled in repo settings; open PR manually at ${COMPARE_URL}"
+                {
+                  echo "### Weekly Public MCP Post-Quantum CBOM Pulse"
+                  echo ""
+                  echo "Cryptographic posture drift was detected and pushed to branch \`${BRANCH}\`."
+                  echo ""
+                  echo "- **1-Click Pull Request:** ${COMPARE_URL}"
+                  echo "- *(Optional)* Enable **Settings -> Actions -> General -> Allow GitHub Actions to create and approve pull requests** to auto-open PRs."
+                } >> "$GITHUB_STEP_SUMMARY"
+                rm -f "$PR_ERR"
+                exit 0
+              fi
+              cat "$PR_ERR" >&2
+              rm -f "$PR_ERR"
+              exit 1
+            fi
+            rm -f "$PR_ERR"
           fi
